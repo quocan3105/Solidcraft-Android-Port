@@ -1,0 +1,170 @@
+name: Android Tab S8 Release Build
+
+on:
+  push:
+    branches: [tab-s8]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-tab-s8-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build-apk:
+    name: Build Tab S8 Release APK (arm64-v8a, stripped)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/graalvm || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Verify Android port markers & strings
+        run: |
+          python3 scripts/android-port.py markers
+          python3 scripts/android-port.py strings
+
+      - name: Size parallel Rust jobs to runner memory
+        run: scripts/ci/build-jobs.sh 3
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform-36, build-tools & NDK 28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain (1.99.1)
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tab-s8-arm64-release-v1
+          save-if: "true"
+          cache-on-failure: "true"
+
+      - name: Build stripped Tab S8 Release APK
+        run: |
+          cd apps/solidcraft-android/android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -Psolidcraft.abis=arm64-v8a \
+            -Psolidcraft.portRevision=1 \
+            -Psolidcraft.tabS8Tune=true \
+            -Psolidcraft.stripDebug=true \
+            -Psolidcraft.ndkVersion=28.2.13676358
+
+      - name: Verify APK output & size
+        id: apk
+        run: |
+          ls -lh apps/solidcraft-android/android/app/build/outputs/apk/release/
+          APK=$(ls apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk | head -n 1)
+          echo "APK=$APK"
+          test -f "$APK"
+
+      - name: Upload Tab S8 Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SolidCraft-0.66.0a-TabS8-arm64
+          path: apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk
+          retention-days: 30
+
+  verify:
+    name: Verify Tab S8 Clippy, Unit Tests & WASM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUST_MIN_STACK: "8388608"
+      CARGO_PROFILE_DEV_DEBUG: "false"
+      CARGO_PROFILE_TEST_DEBUG: "false"
+      VIEWPORT_TEST_GPU: software
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/graalvm || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Install Vulkan software driver (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+
+      - name: Size parallel Rust jobs to runner memory
+        run: scripts/ci/build-jobs.sh 3
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK 28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain (1.99.1)
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-linux-android,wasm32-unknown-unknown
+          components: clippy
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tab-s8-verify-v1
+          save-if: "true"
+
+      - name: Run solidcraft-android unit tests
+        run: cargo test -p solidcraft-android --lib
+
+      - name: Run Tab S8 solidcraft-ui-egui unit tests
+        run: |
+          cargo test -p solidcraft-ui-egui --lib -- \
+            pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers \
+            a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box \
+            motion_scale_scales_while_moving_and_restores_when_settled
+
+      - name: Check wasm32-unknown-unknown build
+        run: cargo check --target wasm32-unknown-unknown -p solidcraft-ui-egui
+
+      - name: Run arm64-v8a Clippy (-D warnings)
+        run: cargo ndk -t arm64-v8a --platform 26 clippy -p solidcraft-android --lib -- -D warnings
