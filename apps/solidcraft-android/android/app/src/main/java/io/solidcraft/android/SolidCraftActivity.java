@@ -6,12 +6,17 @@ import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.view.Display;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -24,6 +29,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
@@ -54,6 +60,9 @@ public class SolidCraftActivity extends NativeActivity {
     private final ConcurrentLinkedQueue<String[]> results = new ConcurrentLinkedQueue<>();
     /** A permit for each result posted: waitForResult takes them. */
     private final Semaphore posted = new Semaphore(0);
+    private Object thermalListener;
+    private int lastExclusionWidth = -1;
+    private int lastExclusionHeight = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,6 +74,10 @@ public class SolidCraftActivity extends NativeActivity {
             File control = new File(getFilesDir(), "control");
             control.mkdirs();
             Os.setenv("SOLIDCRAFT_CONTROL_DIR", control.getAbsolutePath(), false);
+            // Cap Rayon's thread pool to performance/medium cores so CAD ops stay fast without
+            // saturating all 8 cores and spiking SoC temperature on Snapdragon tablets.
+            int rayonThreads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+            Os.setenv("RAYON_NUM_THREADS", String.valueOf(rayonThreads), false);
         } catch (ErrnoException e) {
             // The MCP server then can't start; everything else works.
         }
@@ -74,12 +87,60 @@ public class SolidCraftActivity extends NativeActivity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> post(new String[] {"back"}));
         }
         hideSystemBars();
+        View decor = getWindow().getDecorView();
+        // Cut up to 1 frame of Android touch/stylus input buffering for S-Pen strokes and 120Hz orbit.
         if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
-                captionTop = insets.getInsets(WindowInsets.Type.captionBar()).top;
+            decor.requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS | InputDevice.SOURCE_TOUCHSCREEN);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            decor.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
+                int w = right - left;
+                int h = bottom - top;
+                if (w > 0 && h > 0 && (w != lastExclusionWidth || h != lastExclusionHeight)) {
+                    lastExclusionWidth = w;
+                    lastExclusionHeight = h;
+                    float density = getResources().getDisplayMetrics().density;
+                    int edgeW = Math.max(1, Math.round(36f * density));
+                    int maxBandH = Math.max(1, Math.round(200f * density));
+                    int bandH = Math.min(h, maxBandH);
+                    int bandTop = Math.max(0, (h - bandH) / 2);
+                    int bandBottom = Math.min(h, bandTop + bandH);
+                    v.setSystemGestureExclusionRects(Arrays.asList(
+                            new Rect(0, bandTop, Math.min(w, edgeW), bandBottom),
+                            new Rect(Math.max(0, w - edgeW), bandTop, w, bandBottom)));
+                }
+            });
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null) {
+                post(new String[] {"thermal", String.valueOf(pm.getCurrentThermalStatus())});
+                PowerManager.OnThermalStatusChangedListener listener =
+                        status -> post(new String[] {"thermal", String.valueOf(status)});
+                thermalListener = listener;
+                pm.addThermalStatusListener(listener);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            decor.setOnApplyWindowInsetsListener((v, insets) -> {
+                int next = insets.getInsets(WindowInsets.Type.captionBar()).top;
+                if (next != captionTop) {
+                    captionTop = next;
+                    post(new String[] {"caption", String.valueOf(next)});
+                }
                 return v.onApplyWindowInsets(insets);
             });
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 29 && thermalListener instanceof PowerManager.OnThermalStatusChangedListener) {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null) {
+                pm.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) thermalListener);
+            }
+            thermalListener = null;
+        }
+        super.onDestroy();
     }
 
     /**
@@ -130,7 +191,41 @@ public class SolidCraftActivity extends NativeActivity {
     @Override
     protected void onStop() {
         onScreen = false;
+        post(new String[] {"background"});
         super.onStop();
+    }
+
+    /**
+     * Request a target display refresh rate (0 for system adaptive max, e.g. 120Hz on Tab S8;
+     * 60 or 48 when idle or thermally warm/hot). Only called when the tier changes.
+     */
+    public void setPreferredRefreshRate(float targetFps) {
+        runOnUiThread(() -> {
+            float chosen = 0f;
+            if (targetFps > 0f && Build.VERSION.SDK_INT >= 23) {
+                Display display = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+                if (display != null) {
+                    Display.Mode[] modes = display.getSupportedModes();
+                    float bestDiff = Float.MAX_VALUE;
+                    for (Display.Mode m : modes) {
+                        float rate = m.getRefreshRate();
+                        float diff = Math.abs(rate - targetFps);
+                        if (diff < bestDiff) {
+                            bestDiff = diff;
+                            chosen = rate;
+                        }
+                    }
+                }
+                if (chosen <= 0f) {
+                    chosen = targetFps;
+                }
+            }
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp.preferredRefreshRate != chosen) {
+                lp.preferredRefreshRate = chosen;
+                getWindow().setAttributes(lp);
+            }
+        });
     }
 
     /**

@@ -85,6 +85,8 @@ pub struct PlatformTaps {
     pub finger_down: Option<Pos2>,
     /// A pen tip is on the screen now.
     pub pen_down: bool,
+    /// A pen is hovering near the screen or recently lifted (palm rejection window).
+    pub pen_proximity: bool,
     /// Touches belonging to a pen: named by the platform or matched to a pen contact.
     /// Some platforms send touch events as well as pen pointer events, and eframe hands them
     /// on as egui touches.
@@ -270,7 +272,7 @@ pub(crate) fn filter(app: &mut SolveApp, ctx: &egui::Context, raw: &mut RawInput
         }
         let starts_in_view = phase == TouchPhase::Start && in_view(app, ctx, pos);
         let ends_in_view = phase == TouchPhase::End && in_view(app, ctx, pos);
-        if palm(&mut app.viewport.fingers, device, id, phase, pos, taps.pen_down, starts_in_view, now) {
+        if palm(&mut app.viewport.fingers, device, id, phase, pos, taps.pen_down || taps.pen_proximity, starts_in_view, now) {
             continue;
         }
         let fingers = &mut app.viewport.fingers;

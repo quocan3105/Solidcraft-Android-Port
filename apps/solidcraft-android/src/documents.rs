@@ -14,6 +14,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -73,6 +75,15 @@ pub struct Documents {
     messages: Vec<String>,
     /// Back presses not handled yet.
     backs: crate::back::Backs,
+    /// Set by `wake_on_results` (and at startup / picker calls) so `tick()` skips JNI polling
+    /// during idle/120Hz orbit frames when no Java result is waiting.
+    has_results: Arc<AtomicBool>,
+    /// Cached caption-bar inset in physical pixels, updated via `"caption"` results from Java.
+    caption_px: i32,
+    /// Latest Android `PowerManager` thermal status posted from Java.
+    thermal_status: Option<i32>,
+    /// True once when Java's `onStop` reports the activity went to the background.
+    backgrounded: bool,
 }
 
 /// The activity, as a reference that lives as long as the app. The activity glue only hands it out
@@ -135,7 +146,12 @@ impl Documents {
             active: Instant::now(),
             messages: Vec::new(),
             backs: crate::back::Backs::default(),
+            has_results: Arc::new(AtomicBool::new(true)),
+            caption_px: 0,
+            thermal_status: None,
+            backgrounded: false,
         };
+        docs.caption_px = docs.read_caption_top_jni();
         docs.load_links();
         Some(docs)
     }
@@ -213,6 +229,7 @@ impl Documents {
             // One picker at a time (the app asks for one at a time too).
             *slot.borrow_mut() = Some(None);
         } else {
+            self.has_results.store(true, Ordering::Release);
             self.pick = Some(Pick { purpose, name, slot: slot.clone(), filling: None });
             self.call("picker", f);
         }
@@ -227,9 +244,11 @@ impl Documents {
 
     /// Results from Java, then the local copies' writes to copy out. Called every frame.
     pub fn tick(&mut self, app: &mut SolveApp, ctx: &egui::Context) {
-        while let Some(result) = self.take_result() {
-            self.on_result(&result);
-            self.active = Instant::now();
+        if self.has_results.swap(false, Ordering::AcqRel) {
+            while let Some(result) = self.take_result() {
+                self.on_result(&result);
+                self.active = Instant::now();
+            }
         }
         if ctx.input(|i| !i.events.is_empty()) || self.pick.is_some() || self.links.iter().any(|l| l.copying || l.settling.is_some()) {
             self.active = Instant::now();
@@ -273,6 +292,19 @@ impl Documents {
             "picked" => self.picked(field(1), field(2)),
             "cancelled" => self.answer(None),
             "back" => self.backs.press(Instant::now()),
+            "caption" => {
+                if let Ok(px) = field(1).parse::<i32>() {
+                    self.caption_px = px.max(0);
+                }
+            }
+            "thermal" => {
+                if let Ok(status) = field(1).parse::<i32>() {
+                    self.thermal_status = Some(status);
+                }
+            }
+            "background" => {
+                self.backgrounded = true;
+            }
             "opened" => {
                 let path = PathBuf::from(field(1));
                 if let Some(l) = self.links.iter_mut().find(|l| l.path == path) {
@@ -399,8 +431,10 @@ impl Documents {
                 env.call_method(&activity, jni_str!("waitForResult"), jni_sig!("()Z"), &[])?.z()
             })
         };
+        let has_results = Arc::clone(&self.has_results);
         let spawned = std::thread::Builder::new().name("results waker".into()).spawn(move || {
             while wait().map_err(|e| log::error!("documents: waitForResult: {e}")).unwrap_or(false) {
+                has_results.store(true, Ordering::Release);
                 ctx.request_repaint();
             }
         });
@@ -440,8 +474,30 @@ impl Documents {
         }
     }
 
+    /// Latest Android `PowerManager` thermal status received since the last check.
+    pub fn take_thermal_status(&mut self) -> Option<i32> {
+        self.thermal_status.take()
+    }
+
+    /// Whether the activity went to the background (`onStop`) since the last check.
+    pub fn take_backgrounded(&mut self) -> bool {
+        std::mem::take(&mut self.backgrounded)
+    }
+
+    /// Ask Android's window for a preferred refresh rate (`0.0` = adaptive max 120Hz).
+    pub fn set_preferred_refresh_rate(&self, fps: f32) {
+        self.call("setPreferredRefreshRate", move |env, activity| {
+            env.call_method(activity, jni_str!("setPreferredRefreshRate"), jni_sig!("(F)V"), &[JValue::Float(fps)])?;
+            Ok(())
+        });
+    }
+
     /// How far down the window a caption bar covers it, in pixels (0 without one).
     pub fn caption_top(&self) -> i32 {
+        self.caption_px
+    }
+
+    fn read_caption_top_jni(&self) -> i32 {
         let activity = &self.activity;
         let top = JavaVM::singleton()
             .and_then(|vm| vm.attach_current_thread(|env| env.call_method(activity, jni_str!("captionTop"), jni_sig!("()I"), &[])?.i()));

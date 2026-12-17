@@ -39,11 +39,22 @@ base {
     archivesName = "SolidCraft-$appVersionName"
 }
 
+// Resolves the NDK version: -Psolidcraft.ndkVersion, else ANDROID_NDK_HOME, else newest installed
+// under ANDROID_HOME/ndk, falling back to 29.0.14206865.
+val resolvedNdkVersion: String = (findProperty("solidcraft.ndkVersion") as String?)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_NDK_HOME")?.let { File(it).name }?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_HOME")
+        ?.let { File(it, "ndk").listFiles()?.filter { d -> d.isDirectory }?.maxOfOrNull { d -> d.name } }
+    ?: "29.0.14206865"
+
+val tabS8Tune: Boolean = (findProperty("solidcraft.tabS8Tune") as String?)?.toBooleanStrictOrNull() ?: true
+val stripDebug: Boolean = (findProperty("solidcraft.stripDebug") as String?)?.toBooleanStrictOrNull() ?: true
+
 android {
     namespace = "io.solidcraft.android"
     compileSdk = 36
     // The NDK cargo-ndk builds with; AGP strips the library's debug info with its llvm-strip.
-    ndkVersion = "29.0.14206865"
+    ndkVersion = resolvedNdkVersion
 
     defaultConfig {
         applicationId = "io.solidcraft.android"
@@ -65,6 +76,7 @@ android {
 
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
             // Signed with the debug key until the project has a release key.
             signingConfig = signingConfigs.getByName("debug")
@@ -82,16 +94,33 @@ val launcherIcon by tasks.registering(Copy::class) {
 }
 
 // cargo from $CARGO_HOME or rustup's default place: Android Studio started from the Dock or a
-// launcher doesn't have the shell's PATH.
+// launcher doesn't have the shell's PATH. Supports both Windows (cargo.exe) and Unix (cargo).
+val isWindows: Boolean = System.getProperty("os.name").lowercase().contains("win")
+val cargoNames: List<String> = if (isWindows) listOf("bin/cargo.exe", "bin/cargo") else listOf("bin/cargo")
 val cargo: String = listOfNotNull(System.getenv("CARGO_HOME"), System.getProperty("user.home") + "/.cargo")
-    .map { File(it, "bin/cargo") }
-    .firstOrNull { it.canExecute() }?.path ?: "cargo"
+    .flatMap { root -> cargoNames.map { File(root, it) } }
+    .firstOrNull { it.canExecute() }?.path ?: if (isWindows) "cargo.exe" else "cargo"
 
 val cargoNdk by tasks.registering(Exec::class) {
     description = "Builds libsolidcraft_android.so for ${abis.joinToString()} with cargo-ndk."
     workingDir = repo
     // cargo-ndk runs `cargo` itself, so it needs cargo's folder on the PATH.
-    environment("PATH", File(cargo).parent + File.pathSeparator + System.getenv("PATH"))
+    val cargoBinDir = File(cargo).parent
+    if (!cargoBinDir.isNullOrEmpty()) {
+        environment("PATH", cargoBinDir + File.pathSeparator + (System.getenv("PATH") ?: ""))
+    }
+    if (tabS8Tune && abis.contains("arm64-v8a")) {
+        // Snapdragon 8 Gen 1 (ARMv9 Cortex-X2/A710/A510): LSE atomics, dotprod, and fp16.
+        val existingFlags = System.getenv("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS").orEmpty()
+        val tuneFlags = "-C target-feature=+lse,+dotprod,+fp16"
+        val combined = listOf(existingFlags, tuneFlags).filter { it.isNotBlank() }.joinToString(" ")
+        environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS", combined)
+    }
+    if (stripDebug && cargoProfile == "release") {
+        // Production APK without DWARF debug info or symbol tables: faster link, smaller & leaner .so.
+        environment("CARGO_PROFILE_RELEASE_DEBUG", "false")
+        environment("CARGO_PROFILE_RELEASE_STRIP", "symbols")
+    }
     // The title bar shows the port's version, with its letter (0.27.1a).
     environment("SOLIDCRAFT_PORT_VERSION", appVersionName)
     val args = mutableListOf(cargo, "ndk", "--platform", "26", "-o", file("src/main/jniLibs").path)

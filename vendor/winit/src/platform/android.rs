@@ -151,6 +151,9 @@ pub struct PointerDetails {
     /// (`AXIS_ORIENTATION`, radians clockwise from the screen's up); `None` for a finger, a mouse,
     /// or a pen that reports neither.
     pub tilt: Option<(f32, f32)>,
+    /// Major axis length of the contact ellipse in physical pixels (`AXIS_TOUCH_MAJOR`), or `0.0`
+    /// when not reported.
+    pub touch_major: f32,
 }
 
 /// The pointer behind the window event being delivered now; `None` outside a pointer event's

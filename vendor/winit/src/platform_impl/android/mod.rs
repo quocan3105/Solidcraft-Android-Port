@@ -57,6 +57,7 @@ fn details(
     let pen = matches!(tool, PointerTool::Stylus | PointerTool::Eraser);
     let (tilt, orientation) =
         (pointer.axis_value(Axis::Tilt), pointer.axis_value(Axis::Orientation));
+    let touch_major = pointer.axis_value(Axis::TouchMajor);
     crate::platform::android::PointerDetails {
         tool,
         id: pointer.pointer_id() as u64,
@@ -66,6 +67,7 @@ fn details(
         pressure: pointer.pressure(),
         // A pen without tilt reports both as 0: that is no reading.
         tilt: (pen && (tilt != 0.0 || orientation != 0.0)).then_some((tilt, orientation)),
+        touch_major: if touch_major.is_finite() && touch_major > 0.0 { touch_major } else { 0.0 },
     }
 }
 
@@ -83,6 +85,7 @@ fn pen_buttons(held: ButtonState) -> ButtonState {
 
 /// `AMOTION_EVENT_BUTTON_*`, as `ButtonState` reads them.
 mod ndk_bits {
+    pub const PRIMARY: u32 = 1 << 0;
     pub const SECONDARY: u32 = 1 << 1;
     pub const TERTIARY: u32 = 1 << 2;
 }
@@ -521,24 +524,17 @@ impl<T: 'static> EventLoop<T> {
                             | MotionAction::ButtonRelease
                     );
                     if pen {
-                        let at = PhysicalPosition { x: pointer.x() as f64, y: pointer.y() as f64 };
-                        self.pen_seen = Some((at, Instant::now(), details(&pointer, buttons, false)));
-                        self.pen_hovering = hover && action != MotionAction::HoverExit;
-                        self.pen_touching =
+                        let contact =
                             !hover && !matches!(action, MotionAction::Up | MotionAction::Cancel);
-                    }
-                    if pen && hover && !self.pen_button_contact {
-                        with_pointer(details(&pointer, buttons, false), || {
+                        let at = PhysicalPosition { x: pointer.x() as f64, y: pointer.y() as f64 };
+                        let about = details(&pointer, buttons, contact);
+                        self.pen_seen = Some((at, Instant::now(), about));
+                        self.pen_hovering = hover && action != MotionAction::HoverExit;
+                        self.pen_touching = contact;
+                        with_pointer(about, || {
                             self.handle_mouse_event(motion_event, device_id, true, callback)
                         });
-                        return input_status;
-                    }
-                    if pen && self.pen_button_contact {
-                        let lifted = matches!(action, MotionAction::Up | MotionAction::Cancel);
-                        with_pointer(details(&pointer, buttons, !lifted), || {
-                            self.handle_mouse_event(motion_event, device_id, true, callback)
-                        });
-                        if lifted {
+                        if matches!(action, MotionAction::Up | MotionAction::Cancel) {
                             self.pen_button_contact = false;
                         }
                         return input_status;
@@ -570,6 +566,9 @@ impl<T: 'static> EventLoop<T> {
                         };
 
                     for pointer in pointers {
+                        if pointer.tool_type() == ToolType::Palm {
+                            continue;
+                        }
                         let contact = !matches!(
                             phase,
                             event::TouchPhase::Ended | event::TouchPhase::Cancelled
@@ -767,7 +766,22 @@ impl<T: 'static> EventLoop<T> {
             MotionAction::HoverEnter => send(event::WindowEvent::CursorEntered { device_id }, self),
             _ => {},
         }
-        send(event::WindowEvent::CursorMoved { device_id, position }, self);
+        if pen && action == MotionAction::Move {
+            let mut last_sent: Option<(u64, u64)> = None;
+            for hist in pointer.history() {
+                let hpos = PhysicalPosition { x: hist.x() as f64, y: hist.y() as f64 };
+                let bits = (hpos.x.to_bits(), hpos.y.to_bits());
+                if last_sent != Some(bits) {
+                    send(event::WindowEvent::CursorMoved { device_id, position: hpos }, self);
+                    last_sent = Some(bits);
+                }
+            }
+            if last_sent != Some((position.x.to_bits(), position.y.to_bits())) {
+                send(event::WindowEvent::CursorMoved { device_id, position }, self);
+            }
+        } else {
+            send(event::WindowEvent::CursorMoved { device_id, position }, self);
+        }
         if action == MotionAction::Scroll {
             // Android: positive VSCROLL is the wheel turned away from the user, positive HSCROLL
             // a scroll to the right; winit: positive moves the content right and down.
@@ -787,7 +801,18 @@ impl<T: 'static> EventLoop<T> {
         {
             ButtonState(0)
         } else if pen {
-            ButtonState(pen_buttons(motion_event.button_state()).0 | self.pen_key_buttons)
+            let mut bits = pen_buttons(motion_event.button_state()).0 | self.pen_key_buttons;
+            if !matches!(
+                action,
+                MotionAction::HoverEnter
+                    | MotionAction::HoverMove
+                    | MotionAction::ButtonPress
+                    | MotionAction::ButtonRelease
+            ) && !self.pen_button_contact
+            {
+                bits |= ndk_bits::PRIMARY;
+            }
+            ButtonState(bits)
         } else {
             motion_event.button_state()
         };
@@ -806,9 +831,12 @@ impl<T: 'static> EventLoop<T> {
                 send(event::WindowEvent::MouseInput { device_id, state, button }, self);
             }
         }
-        // A pen leaves when it lifts or goes out of range, letting go of the keys held for it.
+        // A pen releases held keys when lifting or leaving hover, and only leaves the pointer
+        // when cancelled or leaving hover range so hover resumes after a normal tip lift.
         if pen && matches!(action, MotionAction::Up | MotionAction::Cancel | MotionAction::HoverExit) {
             self.pen_key_buttons = 0;
+        }
+        if pen && matches!(action, MotionAction::Cancel | MotionAction::HoverExit) {
             send(event::WindowEvent::CursorLeft { device_id }, self);
         }
     }

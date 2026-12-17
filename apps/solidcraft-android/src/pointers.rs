@@ -23,7 +23,14 @@ use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 const MOUSE: i64 = -1;
 
 /// How far a hovering pen goes before egui's pointer follows it, in points.
-const HOVER_STEADY: f32 = 4.0;
+const HOVER_STEADY: f32 = 3.5;
+/// Once unlocked, staying within this radius for [`HOVER_RELOCK_TIME`] re-engages hover lock.
+const HOVER_RELOCK_RADIUS: f32 = 1.2;
+const HOVER_RELOCK_TIME: std::time::Duration = std::time::Duration::from_millis(120);
+/// How long after pen activity a nearby palm-sized touch is still treated as a resting palm.
+const PEN_PROXIMITY_WINDOW: std::time::Duration = std::time::Duration::from_millis(280);
+/// Touch major axis (in points) above which a finger landing near the pen counts as a palm.
+const PALM_MAJOR_PT: f32 = 32.0;
 
 /// The tool behind an event, as Android names it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -49,6 +56,8 @@ pub struct Details {
     /// Radians from the screen's normal, and Android's orientation (radians clockwise from the
     /// screen's up).
     pub tilt: Option<(f32, f32)>,
+    /// Major axis length of the contact ellipse in physical pixels (`AXIS_TOUCH_MAJOR`).
+    pub touch_major: f32,
 }
 
 #[cfg(target_os = "android")]
@@ -63,7 +72,16 @@ impl From<winit::platform::android::PointerDetails> for Details {
             PointerTool::Palm => Tool::Palm,
             PointerTool::Unknown => Tool::Unknown,
         };
-        Details { tool, id: d.id, barrel: d.barrel, side: d.side, contact: d.contact, pressure: d.pressure, tilt: d.tilt }
+        Details {
+            tool,
+            id: d.id,
+            barrel: d.barrel,
+            side: d.side,
+            contact: d.contact,
+            pressure: d.pressure,
+            tilt: d.tilt,
+            touch_major: d.touch_major,
+        }
     }
 }
 
@@ -113,6 +131,15 @@ pub struct AndroidPointers {
     pen_hovering: bool,
     /// Where egui's pointer was last let move to while the pen hovers.
     hover_anchor: Option<Pos2>,
+    /// Stationary lock: unlocks past [`HOVER_STEADY`] for 1:1 hover, re-locks when still.
+    hover_locked: bool,
+    hover_still_since: Option<(Pos2, Instant)>,
+    /// Last time a pen event was seen (hovering, touching, or barrel click).
+    last_pen_active: Option<Instant>,
+    /// Active palm contact ids to keep out of both egui input and solidcraft input sources.
+    palm_touches: Vec<u64>,
+    /// Palm contact ids whose Up/Cancel arrived since the last frame's `strip_palm_touches`.
+    ended_palms: Vec<u64>,
 }
 
 impl Default for AndroidPointers {
@@ -125,6 +152,11 @@ impl Default for AndroidPointers {
             touches: Vec::new(),
             pen_hovering: false,
             hover_anchor: None,
+            hover_locked: true,
+            hover_still_since: None,
+            last_pen_active: None,
+            palm_touches: Vec::new(),
+            ended_palms: Vec::new(),
         }
     }
 }
@@ -178,23 +210,42 @@ impl AndroidPointers {
                 let Some(pos) = points(position.x, position.y, pixels_per_point) else { return };
                 self.cursor = Some(pos);
                 self.pen_hovering = pen.is_some_and(|(d, _)| !d.contact);
+                if pen.is_some() {
+                    self.last_pen_active = Some(Instant::now());
+                }
                 self.frame.push(pointer(Phase::Move, pos, self.buttons, None));
             }
             WindowEvent::CursorEntered { .. } => {
+                if pen.is_some() {
+                    self.last_pen_active = Some(Instant::now());
+                }
                 if let Some(pos) = self.cursor {
                     self.frame.push(pointer(Phase::Enter, pos, self.buttons, None));
                 }
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pen_hovering = false;
+                if pen.is_some() {
+                    self.last_pen_active = Some(Instant::now());
+                }
                 if let Some(pos) = self.cursor {
                     self.frame.push(pointer(Phase::Leave, pos, self.buttons, None));
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let bits = button_bits(*button);
+                if pen.is_some() {
+                    self.last_pen_active = Some(Instant::now());
+                }
+                let bits = match (pen, *button) {
+                    (Some((_, Source::Eraser)), MouseButton::Left) => Some((32, 5)),
+                    _ => button_bits(*button),
+                };
                 let pressed = *state == ElementState::Pressed;
                 self.pen_hovering = pen.is_some_and(|(d, _)| !d.contact);
+                if pressed && self.pen_hovering {
+                    self.hover_locked = true;
+                    self.hover_still_since = None;
+                }
                 if let Some((bit, _)) = bits {
                     if pressed {
                         self.buttons |= bit;
@@ -207,6 +258,43 @@ impl AndroidPointers {
                 self.frame.push(pointer(phase, pos, self.buttons, bits.map(|(_, number)| number)));
             }
             WindowEvent::Touch(touch) => {
+                if pen.is_some() {
+                    self.last_pen_active = Some(Instant::now());
+                }
+                let major_pt = details
+                    .filter(|d| {
+                        d.id == touch.id
+                            && d.touch_major.is_finite()
+                            && d.touch_major > 0.0
+                            && pixels_per_point.is_finite()
+                            && pixels_per_point > 0.0
+                    })
+                    .map_or(0.0, |d| d.touch_major / pixels_per_point);
+                let is_palm_down = touch.phase == TouchPhase::Started
+                    && details.is_some_and(|d| {
+                        d.id == touch.id
+                            && (d.tool == Tool::Palm
+                                || (self.pen_proximity()
+                                    && d.tool == Tool::Finger
+                                    && major_pt > PALM_MAJOR_PT))
+                    });
+                if is_palm_down {
+                    if !self.palm_touches.contains(&touch.id)
+                        && self.palm_touches.len() < MAX_CONTACTS
+                    {
+                        self.palm_touches.push(touch.id);
+                    }
+                    return;
+                }
+                if self.palm_touches.contains(&touch.id) {
+                    if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                        self.palm_touches.retain(|t| *t != touch.id);
+                        if self.ended_palms.len() < MAX_CONTACTS {
+                            self.ended_palms.push(touch.id);
+                        }
+                    }
+                    return;
+                }
                 self.pen_hovering = false;
                 let Some(pos) = points(touch.location.x, touch.location.y, pixels_per_point) else { return };
                 let phase = match touch.phase {
@@ -251,30 +339,81 @@ impl AndroidPointers {
             }
             WindowEvent::Focused(false) => {
                 self.pen_hovering = false;
+                self.hover_anchor = None;
+                self.hover_locked = true;
+                self.hover_still_since = None;
+                self.last_pen_active = None;
                 self.buttons = 0;
                 self.touches.clear();
+                self.palm_touches.clear();
+                self.ended_palms.clear();
                 self.frame.lost = true;
             }
             _ => {}
         }
     }
 
-    /// Keep egui's pointer still while a hovering pen only trembles: a move less than
-    /// [`HOVER_STEADY`] from where the pointer last went is dropped from the frame's input. The
-    /// raw stream keeps every move.
+    /// Whether the pen is hovering now or was active within [`PEN_PROXIMITY_WINDOW`].
+    pub fn pen_proximity(&self) -> bool {
+        self.pen_hovering || self.last_pen_active.is_some_and(|t| t.elapsed() <= PEN_PROXIMITY_WINDOW)
+    }
+
+    /// Drop OS-reported palms and oversized contacts while the pen is near the screen.
+    pub fn strip_palm_touches(&mut self, events: &mut Vec<egui::Event>) {
+        if self.palm_touches.is_empty() && self.ended_palms.is_empty() {
+            return;
+        }
+        events.retain(|e| {
+            !matches!(
+                e,
+                egui::Event::Touch { id, .. }
+                    if self.palm_touches.contains(&id.0) || self.ended_palms.contains(&id.0)
+            )
+        });
+        self.ended_palms.clear();
+    }
+
+    /// Keep egui's pointer still while a hovering pen only trembles: once it moves past
+    /// [`HOVER_STEADY`], unlock for smooth 1:1 hover and re-lock when still for
+    /// [`HOVER_RELOCK_TIME`]. The raw stream keeps every move.
     pub fn steady_hover(&mut self, events: &mut Vec<egui::Event>) {
         if !self.pen_hovering {
             self.hover_anchor = None;
+            self.hover_locked = true;
+            self.hover_still_since = None;
             return;
         }
+        let now = Instant::now();
         events.retain(|e| match e {
-            egui::Event::PointerMoved(p) => match self.hover_anchor {
-                Some(anchor) if anchor.distance(*p) < HOVER_STEADY => false,
-                _ => {
+            egui::Event::PointerMoved(p) => {
+                if self.hover_locked {
+                    match self.hover_anchor {
+                        Some(anchor) if anchor.distance(*p) < HOVER_STEADY => false,
+                        _ => {
+                            if self.hover_anchor.is_some() {
+                                self.hover_locked = false;
+                                self.hover_still_since = Some((*p, now));
+                            }
+                            self.hover_anchor = Some(*p);
+                            true
+                        }
+                    }
+                } else {
                     self.hover_anchor = Some(*p);
+                    match self.hover_still_since {
+                        Some((still_at, since)) if still_at.distance(*p) <= HOVER_RELOCK_RADIUS => {
+                            if now.duration_since(since) >= HOVER_RELOCK_TIME {
+                                self.hover_locked = true;
+                                self.hover_still_since = None;
+                            }
+                        }
+                        _ => {
+                            self.hover_still_since = Some((*p, now));
+                        }
+                    }
                     true
                 }
-            },
+            }
             _ => true,
         });
     }
@@ -302,7 +441,16 @@ mod tests {
     }
 
     fn pen(id: u64, contact: bool, barrel: bool) -> Details {
-        Details { tool: Tool::Pen, id, barrel, side: false, contact, pressure: 0.25, tilt: Some((0.5, std::f32::consts::FRAC_PI_2)) }
+        Details {
+            tool: Tool::Pen,
+            id,
+            barrel,
+            side: false,
+            contact,
+            pressure: 0.25,
+            tilt: Some((0.5, std::f32::consts::FRAC_PI_2)),
+            touch_major: 0.0,
+        }
     }
 
     /// A pen's touches are the pen's, named so, with its pressure, angle and tip; a finger's stay
@@ -452,5 +600,101 @@ mod tests {
         assert_eq!(f.events[0].sample.pressure, None);
         assert_eq!(f.events[0].sample.tilt, Tilt::default());
         assert!(f.lost);
+    }
+
+    /// Pen and eraser tips routed through mouse events keep tool source, tip button, and pressure.
+    #[test]
+    fn stylus_tip_and_eraser_via_mouse_events() {
+        let mut p = AndroidPointers::default();
+        let move_evt = |x, y| WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x, y),
+        };
+        let left_btn = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Left,
+        };
+        let tip_down = Details { contact: true, pressure: 0.6, ..pen(7, true, false) };
+        p.note(&move_evt(100.0, 200.0), Some(tip_down), 2.0);
+        p.note(&left_btn(ElementState::Pressed), Some(tip_down), 2.0);
+        let tip_up = Details { contact: false, pressure: 0.0, ..pen(7, false, false) };
+        p.note(&left_btn(ElementState::Released), Some(tip_up), 2.0);
+
+        let eraser_down = Details { tool: Tool::Eraser, tilt: None, contact: true, pressure: 0.4, ..pen(8, true, false) };
+        p.note(&move_evt(120.0, 220.0), Some(eraser_down), 2.0);
+        p.note(&left_btn(ElementState::Pressed), Some(eraser_down), 2.0);
+
+        let f = p.take();
+        assert_eq!((f.events[1].source, f.events[1].phase, f.events[1].button, f.events[1].buttons), (Source::Pen, Phase::Down, Some(0), 1));
+        assert_eq!(f.events[1].sample.pressure, Some(0.6));
+        assert_eq!((f.events[2].source, f.events[2].phase, f.events[2].button, f.events[2].buttons), (Source::Pen, Phase::Up, Some(0), 0));
+        assert_eq!((f.events[4].source, f.events[4].phase, f.events[4].button, f.events[4].buttons), (Source::Eraser, Phase::Down, Some(5), 32));
+        assert!(p.pen_proximity());
+    }
+
+    /// OS palms and palm-sized touches near an active pen are dropped from egui and solidcraft.
+    #[test]
+    fn palm_and_large_contact_near_pen_are_stripped() {
+        let mut p = AndroidPointers::default();
+        let hover = Details { contact: false, ..pen(1, false, false) };
+        p.note(
+            &WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(50.0, 50.0) },
+            Some(hover),
+            2.0,
+        );
+        let palm_touch = |id, phase| WindowEvent::Touch(winit::event::Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(200.0, 300.0),
+            force: None,
+            id,
+        });
+        let palm_details = Details { tool: Tool::Palm, id: 10, touch_major: 16.0, tilt: None, ..pen(10, true, false) };
+        let large_finger = Details { tool: Tool::Finger, id: 11, touch_major: 90.0, tilt: None, ..pen(11, true, false) };
+        let normal_finger = Details { tool: Tool::Finger, id: 12, touch_major: 16.0, tilt: None, ..pen(12, true, false) };
+
+        p.note(&palm_touch(10, TouchPhase::Started), Some(palm_details), 2.0);
+        p.note(&palm_touch(11, TouchPhase::Started), Some(large_finger), 2.0);
+        p.note(&palm_touch(11, TouchPhase::Ended), Some(large_finger), 2.0);
+        p.note(&palm_touch(12, TouchPhase::Started), Some(normal_finger), 2.0);
+
+        let f = p.take();
+        assert!(!f.events.iter().any(|e| e.id == 10 || e.id == 11));
+        assert!(f.events.iter().any(|e| e.id == 12 && e.source == Source::Touch));
+
+        let mk_egui_touch = |id| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(id),
+            phase: egui::TouchPhase::Start,
+            pos: Pos2::new(100.0, 150.0),
+            force: None,
+        };
+        let mut events = vec![mk_egui_touch(10), mk_egui_touch(11), mk_egui_touch(12)];
+        p.strip_palm_touches(&mut events);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], egui::Event::Touch { id, .. } if id == egui::TouchId(12)));
+    }
+
+    /// Hovering tremor stays steady while locked, then unlocks for smooth 1:1 pointer tracking.
+    #[test]
+    fn hover_unlocks_past_lock_radius_for_smooth_tracking() {
+        let mut p = AndroidPointers::default();
+        let hovering = Some(pen(1, false, false));
+        let mut keep_x = |x: f64| -> bool {
+            p.note(
+                &WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x, 20.0) },
+                hovering,
+                1.0,
+            );
+            let mut ev = vec![egui::Event::PointerMoved(Pos2::new(x as f32, 20.0))];
+            p.steady_hover(&mut ev);
+            !ev.is_empty()
+        };
+        assert!(keep_x(40.0));
+        assert!(!keep_x(42.0));
+        assert!(keep_x(45.0));
+        assert!(keep_x(46.0));
+        assert!(keep_x(47.0));
     }
 }

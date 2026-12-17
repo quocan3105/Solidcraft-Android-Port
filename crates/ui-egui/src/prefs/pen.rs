@@ -55,8 +55,8 @@ fn device(app: &mut SolveApp, ui: &mut egui::Ui) {
                             }
                         }
                     } else {
-                        // Only the web app reads pens yet (docs/input-sources.md): elsewhere the prompt could never complete.
-                        let status = if cfg!(target_arch = "wasm32") { tr!(app, "ui.pen_none") } else { tr!(app, "ui.pen_not_read_here") };
+                        // Only the web and Android apps read pens yet (docs/input-sources.md): elsewhere the prompt could never complete.
+                        let status = if cfg!(any(target_arch = "wasm32", target_os = "android")) { tr!(app, "ui.pen_none") } else { tr!(app, "ui.pen_not_read_here") };
                         let response = ui_kit::text(ui, status, ui_kit::Text::Report("pen_status", false));
                         crate::scenario::publish_target("prefs:pen_status", response.rect);
                     }
@@ -67,11 +67,11 @@ fn device(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         });
         crate::scenario::publish_rect("prefs:pen_device_card", card.response.rect);
-        if cfg!(target_arch = "wasm32") || caps.pen {
+        if cfg!(any(target_arch = "wasm32", target_os = "android")) || caps.pen {
             ui_kit::text(ui, tr!(app, "ui.pen_discovery_hint"), ui_kit::Text::Hint("pen_discovery_hint"));
         }
-        // Only the web app reads pens yet (docs/input-sources.md).
-        #[cfg(target_arch = "wasm32")]
+        // Only the web and Android apps read pens yet (docs/input-sources.md).
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         super::sketch::check(ui, "pencil_mode", "prefs.pencil_mode", Some("prefs.pencil_navigation_tip"), &mut app.preferences.pencil_mode);
         right_click(app, ui);
     });

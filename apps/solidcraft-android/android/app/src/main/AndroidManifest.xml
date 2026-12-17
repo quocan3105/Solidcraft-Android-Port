@@ -14,6 +14,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="SolidCraft"
         android:extractNativeLibs="false"
+        android:largeHeap="true"
+        android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
         <!-- The configuration changes the app handles itself (by resizing), so rotating the device

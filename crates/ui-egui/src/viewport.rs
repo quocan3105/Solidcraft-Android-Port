@@ -679,6 +679,10 @@ pub struct ViewportState {
     /// something over the view, which takes the tap.
     pub(crate) layer: Option<egui::LayerId>,
     pub(crate) axes: Option<Rect>,
+    /// Optional render scale override while moving (Android thermal/HiDPI governor; `None` = 1.0).
+    pub motion_scale: Option<f32>,
+    /// Optional spatial LOD override in pixels while moving (Android thermal governor).
+    pub motion_lod_px: Option<f32>,
 }
 
 /// A displayed copy of a sketch's ink, relative to the sketch's world geometry.
@@ -796,6 +800,10 @@ pub enum Hit {
 impl ViewportState {
     pub fn pixels_per_point(&self) -> f32 {
         if self.physical_scale > 0.0 { self.physical_scale } else { 1.0 }
+    }
+    /// Whether an active touch gesture is moving or sliding the viewport.
+    pub fn touch_moving(&self) -> bool {
+        self.touch.moving()
     }
     #[cfg(test)]
     pub(crate) fn set_pixels_per_point(&mut self, scale: f32) {
@@ -2109,6 +2117,11 @@ fn coarse_motion_scale(app: &SolveApp) -> bool {
 /// preference, and with adaptive supersampling only once the view has held still for a moment,
 /// so orbiting and zooming stay as quick as without it.
 fn supersampling(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 4], size_px: [f32; 2]) -> f32 {
+    if let Some(scale) = app.viewport.motion_scale.filter(|s| s.is_finite() && *s > 0.0 && *s < 1.0)
+        && !view_settled(app, ctx, view_proj, size_px)
+    {
+        return if coarse_motion_scale(app) { scale.min(0.75) } else { scale };
+    }
     let factor = app.preferences.supersampling;
     if coarse_motion_scale(app) && !view_settled(app, ctx, view_proj, size_px) {
         return 0.75;
@@ -2139,6 +2152,8 @@ fn ao_samples(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 4],
     // Without AO (off, or wireframe) the count is unused: no repaint is asked for it.
     if !crate::safe_graphics::ambient_occlusion(app) || app.ui.visual_style == 2 || view_settled(app, ctx, view_proj, size_px) {
         solidcraft_viewport_gpu::view::AO_SAMPLES
+    } else if app.viewport.motion_scale.is_some_and(|s| s <= 0.75) {
+        0
     } else {
         solidcraft_viewport_gpu::view::AO_SAMPLES_MOVING
     }
@@ -2164,9 +2179,11 @@ fn edge_px(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 4], si
 pub(crate) fn ao_settled(app: &SolveApp, ctx: &egui::Context) -> bool {
     let quality = &app.preferences.display_quality;
     let adaptive = app.preferences.adaptive_mesh_detail;
-    let mesh_changes =
-        spatial_lod_px(quality, true, adaptive) != spatial_lod_px(quality, false, adaptive) || (cfg!(target_arch = "wasm32") && quality == "coarse");
+    let mesh_changes = app.viewport.motion_lod_px.is_some()
+        || spatial_lod_px(quality, true, adaptive) != spatial_lod_px(quality, false, adaptive)
+        || (cfg!(target_arch = "wasm32") && quality == "coarse");
     let fine_already = !mesh_changes
+        && app.viewport.motion_scale.is_none_or(|s| s >= 1.0)
         && !coarse_motion_scale(app)
         && (!crate::safe_graphics::ambient_occlusion(app) || app.ui.visual_style == 2)
         && !draws_instanced_edges(app);
@@ -11941,7 +11958,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         || mode.is_some()
         || app.viewport.axis_drag.is_some()
         || app.viewport.spin
-        || app.cam_anim.is_some();
+        || app.cam_anim.is_some()
+        || app.viewport.touch.moving();
     let joint_handle_pointer = hover.is_some_and(|p| inside && crate::joint_handles::owns_pointer(app, &proj, p));
     // Nor while a component's triad drags it as a layer, unless the preference asks for the
     // highlight (`drag_layer::holds_pointer`). A part dragged along its joint owns the pointer
@@ -12176,7 +12194,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             coarse_lod_px: if crate::file_load::browser_preview(app) {
                 Some(4.0)
             } else {
-                spatial_lod_px(&app.preferences.display_quality, occlusion, app.preferences.adaptive_mesh_detail)
+                app.viewport
+                    .motion_lod_px
+                    .filter(|_| occlusion)
+                    .or_else(|| spatial_lod_px(&app.preferences.display_quality, occlusion, app.preferences.adaptive_mesh_detail))
             },
             edge_px,
             product: false,
@@ -12266,7 +12287,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
 
     // ---- interaction ----
     if ui.input(|i| i.pointer.primary_pressed()) {
-        app.viewport.menu_press = app.viewport.context_menu.is_some() && app.tool.as_ref().and_then(crate::sketch_dims::radial_box).is_some();
+        app.viewport.menu_press = app.viewport.context_menu.is_some()
+            && (crate::pen_wheel::is_open(app) || app.tool.as_ref().and_then(crate::sketch_dims::radial_box).is_some());
     }
     let menu_click = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) && std::mem::take(&mut app.viewport.menu_press);
     if brush_pointer {
@@ -13436,9 +13458,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::feature_dims::drag_end(app);
     }
     // Box selection also follows a pen or finger moved on after a hold, including in a tool.
-    // SolidCraft (Android port): not while a finger holds a handle or aims the crosshair.
+    // SolidCraft (Android port): not while a finger holds a handle or aims the crosshair,
+    // nor when a primary press just dismissed the pen wheel.
     if app.viewport.pen_sketch_stroke.is_none()
         && (hold_box || app.tool.is_none() && !ink_drag && !held)
+        && !app.viewport.menu_press
         && !app.viewport.touch_handle
         && !crate::touch_pick::holding(app)
         && primary_nav.is_none()
@@ -17401,6 +17425,36 @@ mod tests {
             crate::pencil::filter(&mut h.app, &ctx, &mut raw, &taps);
             assert!(matches!(raw.events.as_slice(), [egui::Event::PointerButton { pressed: p, .. }] if *p == pressed));
         }
+    }
+
+    /// `pen_proximity: true` holds a single resting palm out of navigation, while a second finger promotes
+    /// both into a two-finger pan/zoom gesture.
+    #[test]
+    fn pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers() {
+        let mut h = pencil_box();
+        let ctx = h.ctx.clone();
+        let p1 = screen(&mut h, [4.0, 4.0, 10.0]);
+        let p2 = p1 + vec2(30.0, 10.0);
+        let touch = |id, phase, pos| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(id), phase, pos, force: None };
+        let mut raw = egui::RawInput { time: Some(2.0), events: vec![touch(11, egui::TouchPhase::Start, p1)], ..Default::default() };
+        crate::pencil::filter(
+            &mut h.app,
+            &ctx,
+            &mut raw,
+            &crate::pencil::PlatformTaps { finger_down: Some(p1), pen_proximity: true, ..Default::default() },
+        );
+        assert_eq!(h.app.viewport.fingers.ignore_now, vec![(egui::TouchDeviceId(1), egui::TouchId(11))]);
+        assert!(h.app.viewport.fingers.promote_now.is_empty());
+
+        let mut raw2 = egui::RawInput { time: Some(2.02), events: vec![touch(12, egui::TouchPhase::Start, p2)], ..Default::default() };
+        crate::pencil::filter(
+            &mut h.app,
+            &ctx,
+            &mut raw2,
+            &crate::pencil::PlatformTaps { finger_down: Some(p2), pen_proximity: true, ..Default::default() },
+        );
+        assert!(h.app.viewport.fingers.ignore_now.is_empty());
+        assert_eq!(h.app.viewport.fingers.promote_now, vec![(egui::TouchDeviceId(1), egui::TouchId(11), p1)]);
     }
 
     #[test]
@@ -25975,6 +26029,52 @@ mod tests {
         finger(&mut h, 0, egui::TouchPhase::End, off + vec2(120.0, 0.0));
         h.frame();
         assert_ne!(h.app.cam.yaw, still.yaw, "with the button off a finger orbits");
+    }
+
+    /// Pressing outside an open pen wheel to close it must not start a box selection if the pen slides.
+    #[test]
+    fn a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box() {
+        use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 20})).unwrap();
+        h.app.fit_view();
+        h.frames(2);
+        let at = h.app.viewport.rect.expect("viewport").center();
+        let mut frame = PointerFrame::default();
+        frame.push(PointerEvent { buttons: 2, button: Some(2), ..PointerEvent::new(Source::Pen, 1, Phase::Move, at, 0.0) });
+        h.app.raw_input_hook_android(&h.ctx.clone(), &mut egui::RawInput::default(), frame, true);
+        crate::pen_wheel::open(&mut h.app, at, Default::default(), false);
+        h.frame();
+        assert!(crate::pen_wheel::is_open(&h.app));
+
+        let outside = at + vec2(220.0, 0.0);
+        h.frame_with(vec![
+            egui::Event::PointerMoved(outside),
+            egui::Event::PointerButton { pos: outside, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        ]);
+        for step in 1..=4 {
+            h.frame_with(vec![egui::Event::PointerMoved(outside + vec2(15.0 * step as f32, 10.0))]);
+            assert!(h.app.viewport.boxsel.is_none(), "closing the pen wheel must not start boxsel");
+        }
+        h.frame_with(vec![
+            egui::Event::PointerButton { pos: outside + vec2(60.0, 10.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ]);
+        assert!(h.app.viewport.boxsel.is_none());
+    }
+
+    /// Android thermal/HiDPI motion scale drops resolution only while moving, restoring 1.0 once settled.
+    #[test]
+    fn motion_scale_scales_while_moving_and_restores_when_settled() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.viewport.motion_scale = Some(0.8);
+        let ctx = h.ctx.clone();
+        let vp = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let size = [2560.0, 1600.0];
+        ctx.input_mut(|i| i.time = 10.0);
+        assert_eq!(super::supersampling(&mut h.app, &ctx, vp, size), 0.8);
+        ctx.input_mut(|i| i.time = 10.0 + super::SS_SETTLE + 0.05);
+        assert_eq!(super::supersampling(&mut h.app, &ctx, vp, size), 1.0);
     }
 
     #[test]

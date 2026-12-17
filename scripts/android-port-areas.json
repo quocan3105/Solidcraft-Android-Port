@@ -17,11 +17,13 @@
         "crates/ui-kit/src/menu_popup.rs",
         "crates/ui-egui/src/prefs.rs",
         "crates/ui-egui/src/prefs/fields/pen.rs",
+        "crates/ui-egui/src/prefs/pen.rs",
+        "crates/ui-egui/src/pencil.rs",
         "crates/ui-egui/src/input_sources.rs"
       ],
       "tests": [
-        "solidcraft-ui-egui --lib one_finger_drag_orbits two_fingers_pan_and_pinch a_tap_selects pinch_gesture a_tap_picks_a_profile a_finger_on_the_arrow_stem a_finger_scrolls_a_tall_drop_down the_crosshair_button_lets_a_finger_pick a_finger_drags_sketch_geometry a_finger_box_selects_in_a_sketch a_pen_tap_may_slide_further_than_a_mouse_click",
-        "solidcraft-android --lib pointers::"
+        "solidcraft-ui-egui --lib one_finger_drag_orbits two_fingers_pan_and_pinch a_tap_selects pinch_gesture a_tap_picks_a_profile a_finger_on_the_arrow_stem a_finger_scrolls_a_tall_drop_down the_crosshair_button_lets_a_finger_pick a_finger_drags_sketch_geometry a_finger_box_selects_in_a_sketch a_pen_tap_may_slide_further_than_a_mouse_click pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box motion_scale_scales_while_moving_and_restores_when_settled",
+        "solidcraft-android --lib pointers:: thermal::"
       ],
       "markers": [
         {

@@ -32,6 +32,8 @@ mod names;
 mod pointers;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod startup;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod thermal;
 // Thread-local keys past Android's limit (build.rs wraps std's key calls into it).
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -85,6 +87,12 @@ mod android {
         started: Option<(std::path::PathBuf, Backend, bool)>,
         /// The 3D view's shaders compiling beside the window, until they are in use.
         gpu: Option<GpuJob>,
+        /// Galaxy Tab S8 thermal and adaptive refresh-rate governor.
+        thermal: crate::thermal::ThermalGovernor,
+        /// Last seen `app.preferences.pencil_mode` so user toggles are never overridden.
+        pencil_mode_seen: Option<bool>,
+        /// Whether the user explicitly configured `pencil_mode` in saved preferences.
+        pencil_mode_user_set: bool,
     }
 
     /// The 3D view's shader compile on a thread of its own, as the desktop app's (#1210): in the
@@ -168,7 +176,18 @@ mod android {
             self.app.session.crash_journal = solidcraft_engine::crash::enabled();
             // Before the app's logic, which takes a picker's answer this frame.
             if let Some(d) = &self.documents {
-                d.borrow_mut().tick(&mut self.app, ctx);
+                let (thermal_status, backgrounded) = {
+                    let mut docs = d.borrow_mut();
+                    docs.tick(&mut self.app, ctx);
+                    (docs.take_thermal_status(), docs.take_backgrounded())
+                };
+                if let Some(status) = thermal_status {
+                    self.thermal.set_status(status);
+                }
+                if backgrounded {
+                    self.app.viewport.motion_scale = None;
+                    self.app.viewport.motion_lod_px = None;
+                }
                 // Back: close what is open, as Escape (Messages last, as it has no Escape); with
                 // nothing open, leave as Home does.
                 if d.borrow_mut().take_back() {
@@ -183,8 +202,22 @@ mod android {
                     }
                 }
             }
+            let rect = ctx.content_rect();
+            let screen_pixels = (rect.width() * self.pixels_per_point).max(1.0)
+                * (rect.height() * self.pixels_per_point).max(1.0);
+            let tier = self.thermal.tier();
+            self.app.viewport.motion_scale = tier.motion_scale(screen_pixels);
+            self.app.viewport.motion_lod_px = Some(tier.motion_lod_px());
             self.mcp.tick(&mut self.app);
             self.app.logic(ctx);
+            if let Some(d) = &self.documents {
+                let active = self.app.viewport.touch_moving()
+                    || self.pointers.pen_proximity()
+                    || ctx.input(|i| i.pointer.any_down() || i.any_touches() || i.pointer.is_moving());
+                if let Some(hz) = self.thermal.target_refresh_hz(active) {
+                    d.borrow().set_preferred_refresh_rate(hz);
+                }
+            }
         }
         fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
             if let Some(d) = &self.documents
@@ -214,11 +247,20 @@ mod android {
                 }
             }
             self.pixels_per_point = ctx.pixels_per_point();
-            // The desktop's hook, not the web's: the web's takes a pen's touches out of egui's
-            // input (a browser also sends the pen as a mouse), and here the touches are all egui
-            // has of the pen; kept, a pen still turns the view as a finger does.
+            self.pointers.strip_palm_touches(&mut raw.events);
             self.pointers.steady_hover(&mut raw.events);
-            self.app.raw_input_hook_with_pointers(ctx, raw, self.pointers.take());
+            let pen_proximity = self.pointers.pen_proximity();
+            let frame = self.pointers.take();
+            if self.pencil_mode_seen.is_some_and(|s| s != self.app.preferences.pencil_mode) {
+                self.pencil_mode_user_set = true;
+            }
+            let pen_seen_now = pen_proximity || frame.events.iter().any(|e| e.is_pen());
+            if !self.pencil_mode_user_set && !self.app.preferences.pencil_mode && pen_seen_now {
+                self.app.preferences.pencil_mode = true;
+                self.app.preferences.touchscreen_navigation = true;
+            }
+            self.pencil_mode_seen = Some(self.app.preferences.pencil_mode);
+            self.app.raw_input_hook_android(ctx, raw, frame, pen_proximity);
         }
         /// Every pointer event goes to the raw input stream, with what Android said about its
         /// pointer (the patched winit, while it delivers the event); painting stays eframe's call.
@@ -287,6 +329,7 @@ mod android {
         // The command families that live in crates of their own, before the first command lookup:
         // without them the first lookup stops the app (upstream 0.60).
         solidcraft_engine_app::install();
+        crate::thermal::install_worker_pool();
         // The app's own folder: crash reports and eframe's settings live there.
         let data = app.internal_data_path();
         // The MCP agent's files: where a file manager or USB can reach them, when there is such a place.
@@ -331,6 +374,8 @@ mod android {
             persistence_path: data.as_ref().map(|d| d.join("app.ron")),
             ..Default::default()
         };
+        options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::Fifo;
+        options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
         if backend == Backend::Gles
             && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
         {
@@ -368,8 +413,22 @@ mod android {
                 // longer than Android's input timeout (a gear, a helical thread, a large boolean)
                 // would otherwise have the system offer to close the app as not responding.
                 app.apply_off_thread = Some(solidcraft_ui_egui::dialogs::APPLY_AT_ONCE);
-                if let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k))) {
-                    app.load_prefs(&p);
+                let stored_prefs = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k)));
+                let saved_json = stored_prefs.as_deref().and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok());
+                let saved_msaa = saved_json
+                    .as_ref()
+                    .and_then(|v| {
+                        v.pointer("/preferences/msaa")
+                            .or_else(|| v.get("msaa"))
+                            .and_then(serde_json::Value::as_u64)
+                    })
+                    .and_then(|m| u32::try_from(m).ok())
+                    .filter(|m| solidcraft_ui_egui::prefs::MSAA.contains(m));
+                let pencil_mode_user_set = saved_json.as_ref().is_some_and(|v| {
+                    v.pointer("/preferences/pencil_mode").is_some() || v.get("pencil_mode").is_some()
+                });
+                if let Some(p) = stored_prefs.as_deref() {
+                    app.load_prefs(p);
                 }
                 // An agent's commands (the MCP server) compute off the window thread, always:
                 // Android closes an app whose window thread answers no input for 10 seconds, and a
@@ -377,6 +436,7 @@ mod android {
                 // shows the command computing with a Stop button, and answers `pending` and
                 // inspection meanwhile.
                 app.preferences.agent_off_thread = true;
+                let pixels_per_point = cc.egui_ctx.pixels_per_point();
                 let mut gpu = None;
                 if let Some(rs) = &cc.wgpu_render_state {
                     let info = rs.adapter.get_info();
@@ -384,7 +444,17 @@ mod android {
                     // the desktop and web apps share (GLES draws 1x).
                     let depth = eframe::egui_wgpu::depth_format_from_bits(DEPTH_BITS, STENCIL_BITS);
                     let supported = solidcraft_ui_egui::gpu::supported_msaa_samples(&rs.adapter, &rs.device, rs.target_format, depth);
-                    let samples = solidcraft_ui_egui::gpu::scene_samples(info.backend, u32::from(MSAA), &supported);
+                    let requested_msaa = saved_msaa.unwrap_or_else(|| {
+                        if pixels_per_point >= 1.75 && supported.contains(&2) {
+                            2
+                        } else {
+                            u32::from(MSAA)
+                        }
+                    });
+                    if saved_msaa.is_none() {
+                        app.preferences.msaa = requested_msaa;
+                    }
+                    let samples = solidcraft_ui_egui::gpu::scene_samples(info.backend, requested_msaa, &supported);
                     app.msaa_supported = supported;
                     log::info!("graphics: {:?} {} ({}), MSAA {samples}x", info.backend, info.name, info.driver);
                     solidcraft_engine::crash::phase("viewport pipelines (shader compile)");
@@ -408,7 +478,7 @@ mod android {
                 if fallback {
                     app.set_status("The last launch could not start its graphics, so this one uses OpenGL ES.", false);
                 }
-                let pixels_per_point = cc.egui_ctx.pixels_per_point();
+                let pencil_mode_seen = Some(app.preferences.pencil_mode);
                 Ok(Box::new(Shell {
                     app,
                     frames: 0,
@@ -421,6 +491,9 @@ mod android {
                     pixels_per_point,
                     started,
                     gpu,
+                    thermal: crate::thermal::ThermalGovernor::default(),
+                    pencil_mode_seen,
+                    pencil_mode_user_set,
                 }))
             }),
         );

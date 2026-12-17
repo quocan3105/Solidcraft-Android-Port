@@ -48,10 +48,11 @@ fn note_press(app: &mut SolveApp, ctx: &egui::Context) {
 /// picks.
 pub(crate) fn track(app: &mut SolveApp, ctx: &egui::Context, rect: Rect, orbit_press: bool, down: bool, finger: Option<Pos2>) -> Option<Pos2> {
     note_press(app, ctx);
+    let uncovered_finger = finger.filter(|p| !crate::shell::covered(app, *p));
     let hold = &mut app.viewport.touch_pick;
     hold.released = None;
     if orbit_press && hold.on && hold.by_finger {
-        hold.aim = finger.map(|p| (crosshair(p, rect), p));
+        hold.aim = uncovered_finger.map(|p| (crosshair(p, rect), p));
     }
     let (aim, at) = hold.aim?;
     if !down {

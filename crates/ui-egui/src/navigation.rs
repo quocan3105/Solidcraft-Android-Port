@@ -2606,6 +2606,14 @@ struct TouchMotion {
     centre: Option<Pos2>,
 }
 
+impl TouchNavigation {
+    /// True once an owned touch gesture is actively moving (past drag slop or 2+ fingers),
+    /// so CPU hover picking can be skipped during smooth 120 Hz navigation.
+    pub(crate) fn moving(&self) -> bool {
+        self.owned && (self.mode.is_some() || self.multiple)
+    }
+}
+
 /// Angular slack before a two-finger gesture starts turning, in radians.
 const TOUCH_TWIST_DEAD_ZONE: f64 = 5.0 * std::f64::consts::PI / 180.0;
 

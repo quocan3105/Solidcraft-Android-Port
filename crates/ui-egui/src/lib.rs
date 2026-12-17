@@ -6156,6 +6156,30 @@ impl SolveApp {
         self.pen_line_input(&taps);
     }
 
+    /// SolidCraft (Android port): process raw pointer input on Android with Pencil mode,
+    /// hover-proximity palm rejection, and Settings › Pen & Touch button jobs.
+    pub fn raw_input_hook_android(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        input: input_sources::PointerFrame,
+        pen_proximity: bool,
+    ) {
+        if input.lost {
+            select_other::cancel_area_chip_touch(self, raw);
+        } else {
+            select_other::area_chip_input(self, raw);
+        }
+        pencil::pen_turns_on_touch(&mut self.preferences, &mut self.touch_nav_seen, &input);
+        // A pen tip that touched does the tools' work from then on; a pen hovering nearby doesn't.
+        self.pen_seen |= input.events.iter().any(|e| e.is_pen() && e.phase == input_sources::Phase::Down);
+        let mut taps = self.pointers.begin_frame(input, &raw.events);
+        taps.pen_proximity = pen_proximity;
+        self.pen_tap_room(ctx);
+        pen_buttons::apply(self, raw);
+        self.raw_input_hook_with_taps(ctx, raw, taps);
+    }
+
     /// Process a frame with what the platform says about its taps (a pen tip lifted, a finger
     /// down): Pencil mode first keeps a finger in the view from clicking there.
     pub fn raw_input_hook_with_taps(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, taps: pencil::PlatformTaps) {
