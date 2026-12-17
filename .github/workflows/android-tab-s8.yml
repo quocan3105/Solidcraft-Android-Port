@@ -21,6 +21,13 @@ jobs:
     name: Build Tab S8 Release APK (arm64-v8a, stripped)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: "4"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_DEBUG: "false"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C target-feature=+lse,+dotprod,+fp16"
     steps:
       - name: Free disk space & add 16 GB swap
         run: |
@@ -80,19 +87,19 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: tab-s8-arm64-release-v2
+          key: tab-s8-arm64-release-v3
           save-if: "true"
           cache-on-failure: "true"
 
-      - name: Build stripped arm64-v8a native library (cargo-ndk)
+      - name: Prebuild core CAD crates (arm64-v8a release)
+        run: |
+          cargo ndk --platform 26 -t arm64-v8a \
+            build -p solidcraft-doc -p solidcraft-viewport-gpu -p solidcraft-engine-app --lib --release
+
+      - name: Build stripped libsolidcraft_android.so (arm64-v8a release)
         run: |
           VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
           export SOLIDCRAFT_PORT_VERSION="${VERSION}a"
-          export CARGO_BUILD_JOBS=3
-          export CARGO_PROFILE_RELEASE_DEBUG=false
-          export CARGO_PROFILE_RELEASE_STRIP=symbols
-          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+lse,+dotprod,+fp16"
           cargo ndk --platform 26 -t arm64-v8a \
             -o apps/solidcraft-android/android/app/src/main/jniLibs \
             build -p solidcraft-android --lib --release
