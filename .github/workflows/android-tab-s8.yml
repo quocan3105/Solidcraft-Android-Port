@@ -63,8 +63,12 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+      - name: Install cargo-ndk (v4.1.2)
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-musl-v4.1.2.tgz \
+            | tar -xz -C "$HOME/.cargo/bin"
+          cargo ndk --version
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -144,8 +148,12 @@ jobs:
           targets: aarch64-linux-android,wasm32-unknown-unknown
           components: clippy
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+      - name: Install cargo-ndk (v4.1.2)
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-musl-v4.1.2.tgz \
+            | tar -xz -C "$HOME/.cargo/bin"
+          cargo ndk --version
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
