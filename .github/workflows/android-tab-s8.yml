@@ -20,12 +20,20 @@ jobs:
   build-apk:
     name: Build Tab S8 Release APK (arm64-v8a, stripped)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
-      - name: Free runner disk space
+      - name: Free disk space & add 16 GB swap
         run: |
-          df -h
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/graalvm || true
+          SWAP_TARGET=/swapfile
+          if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -n1 | tr -dc '0-9')" -ge 20 ]; then
+            SWAP_TARGET=/mnt/swapfile
+          fi
+          sudo fallocate -l 16G "$SWAP_TARGET" || sudo dd if=/dev/zero of="$SWAP_TARGET" bs=1M count=16384
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+          free -h
           df -h
 
       - name: Checkout repository
@@ -38,9 +46,6 @@ jobs:
         run: |
           python3 scripts/android-port.py markers
           python3 scripts/android-port.py strings
-
-      - name: Size parallel Rust jobs to runner memory
-        run: scripts/ci/build-jobs.sh 3
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -75,23 +80,34 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: tab-s8-arm64-release-v1
+          key: tab-s8-arm64-release-v2
           save-if: "true"
           cache-on-failure: "true"
 
-      - name: Build stripped Tab S8 Release APK
+      - name: Build stripped arm64-v8a native library (cargo-ndk)
+        run: |
+          VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
+          export SOLIDCRAFT_PORT_VERSION="${VERSION}a"
+          export CARGO_BUILD_JOBS=3
+          export CARGO_PROFILE_RELEASE_DEBUG=false
+          export CARGO_PROFILE_RELEASE_STRIP=symbols
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+lse,+dotprod,+fp16"
+          cargo ndk --platform 26 -t arm64-v8a \
+            -o apps/solidcraft-android/android/app/src/main/jniLibs \
+            build -p solidcraft-android --lib --release
+          ls -lh apps/solidcraft-android/android/app/src/main/jniLibs/arm64-v8a/libsolidcraft_android.so
+
+      - name: Package stripped Release APK (Gradle)
         run: |
           cd apps/solidcraft-android/android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease \
+          ./gradlew --no-daemon assembleRelease -x cargoNdk \
             -Psolidcraft.abis=arm64-v8a \
             -Psolidcraft.portRevision=1 \
-            -Psolidcraft.tabS8Tune=true \
-            -Psolidcraft.stripDebug=true \
             -Psolidcraft.ndkVersion=28.2.13676358
 
       - name: Verify APK output & size
-        id: apk
         run: |
           ls -lh apps/solidcraft-android/android/app/build/outputs/apk/release/
           APK=$(ls apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk | head -n 1)
@@ -105,20 +121,28 @@ jobs:
           path: apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk
           retention-days: 30
 
-  verify:
-    name: Verify Tab S8 Clippy, Unit Tests & WASM
+  verify-tests:
+    name: Verify Tab S8 Unit Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       RUST_MIN_STACK: "8388608"
-      CARGO_PROFILE_DEV_DEBUG: "false"
-      CARGO_PROFILE_TEST_DEBUG: "false"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_CI_DEBUG: "false"
       VIEWPORT_TEST_GPU: software
     steps:
-      - name: Free runner disk space
+      - name: Free disk space & add 12 GB swap
         run: |
-          df -h
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/graalvm || true
+          SWAP_TARGET=/swapfile
+          if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -n1 | tr -dc '0-9')" -ge 16 ]; then
+            SWAP_TARGET=/mnt/swapfile
+          fi
+          sudo fallocate -l 12G "$SWAP_TARGET" || sudo dd if=/dev/zero of="$SWAP_TARGET" bs=1M count=12288
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+          free -h
           df -h
 
       - name: Checkout repository
@@ -132,8 +156,52 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
 
-      - name: Size parallel Rust jobs to runner memory
-        run: scripts/ci/build-jobs.sh 3
+      - name: Setup Rust toolchain (1.99.1)
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tab-s8-verify-tests-v1
+          save-if: "true"
+
+      - name: Run solidcraft-android unit tests
+        run: cargo test --profile ci -p solidcraft-android --lib
+
+      - name: Run Tab S8 solidcraft-ui-egui unit tests
+        run: |
+          cargo test --profile ci -p solidcraft-ui-egui --lib -- \
+            pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers \
+            a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box \
+            motion_scale_scales_while_moving_and_restores_when_settled
+
+  verify-lint-wasm:
+    name: Verify Clippy (arm64-v8a) & WASM Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "false"
+    steps:
+      - name: Free disk space & add 8 GB swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/graalvm || true
+          SWAP_TARGET=/swapfile
+          if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -n1 | tr -dc '0-9')" -ge 12 ]; then
+            SWAP_TARGET=/mnt/swapfile
+          fi
+          sudo fallocate -l 8G "$SWAP_TARGET" || sudo dd if=/dev/zero of="$SWAP_TARGET" bs=1M count=8192
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+          free -h
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
 
       - name: Install NDK 28
         run: |
@@ -162,18 +230,8 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: tab-s8-verify-v1
+          key: tab-s8-verify-lint-v1
           save-if: "true"
-
-      - name: Run solidcraft-android unit tests
-        run: cargo test -p solidcraft-android --lib
-
-      - name: Run Tab S8 solidcraft-ui-egui unit tests
-        run: |
-          cargo test -p solidcraft-ui-egui --lib -- \
-            pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers \
-            a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box \
-            motion_scale_scales_while_moving_and_restores_when_settled
 
       - name: Check wasm32-unknown-unknown build
         run: cargo check --target wasm32-unknown-unknown -p solidcraft-ui-egui
