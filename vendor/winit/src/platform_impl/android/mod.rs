@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use android_activity::input::{
@@ -219,6 +220,170 @@ impl RedrawRequester {
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct KeyEventExtra {}
 
+// SolidCraft: drain Android's AInputQueue from a watchdog thread while android_main spends longer
+// than 1.5s inside a frame or resume callback so InputDispatcher never hits its 5-10s ANR timeout.
+const ANR_STALL_THRESHOLD: Duration = Duration::from_millis(1_500);
+const ANR_DRAIN_INTERVAL: Duration = Duration::from_millis(200);
+
+struct AnrWatchdogState {
+    busy_since: Option<Instant>,
+    armed: bool,
+    draining: bool,
+    drained_count: usize,
+    shutdown: bool,
+}
+
+struct InputAnrWatchdog {
+    shared: Arc<(Mutex<AnrWatchdogState>, Condvar)>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl InputAnrWatchdog {
+    fn new(android_app: AndroidApp, ignore_volume_keys: bool) -> Self {
+        let shared = Arc::new((
+            Mutex::new(AnrWatchdogState {
+                busy_since: None,
+                armed: false,
+                draining: false,
+                drained_count: 0,
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let shared_clone = shared.clone();
+        let thread = thread::Builder::new()
+            .name("winit-input-anr".into())
+            .spawn(move || run_anr_watchdog(shared_clone, android_app, ignore_volume_keys))
+            .ok();
+        Self { shared, thread }
+    }
+
+    fn enter(&self) -> AnrBusyGuard {
+        let shared = self.shared.clone();
+        {
+            let mut guard = shared.0.lock().unwrap_or_else(|p| p.into_inner());
+            guard.busy_since = Some(Instant::now());
+            guard.drained_count = 0;
+            if !guard.armed {
+                guard.armed = true;
+                shared.1.notify_one();
+            }
+        }
+        AnrBusyGuard { shared, finished: false }
+    }
+}
+
+impl Drop for InputAnrWatchdog {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.shared.0.lock().unwrap_or_else(|p| p.into_inner());
+            guard.shutdown = true;
+            guard.busy_since = None;
+            self.shared.1.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+struct AnrBusyGuard {
+    shared: Arc<(Mutex<AnrWatchdogState>, Condvar)>,
+    finished: bool,
+}
+
+impl AnrBusyGuard {
+    fn finish(mut self) -> usize {
+        self.finished = true;
+        end_busy(&self.shared)
+    }
+}
+
+impl Drop for AnrBusyGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = end_busy(&self.shared);
+        }
+    }
+}
+
+fn end_busy(shared: &(Mutex<AnrWatchdogState>, Condvar)) -> usize {
+    let mut guard = shared.0.lock().unwrap_or_else(|p| p.into_inner());
+    guard.busy_since = None;
+    while guard.draining {
+        guard = shared.1.wait(guard).unwrap_or_else(|p| p.into_inner());
+    }
+    let drained = guard.drained_count;
+    guard.drained_count = 0;
+    drained
+}
+
+fn run_anr_watchdog(
+    shared: Arc<(Mutex<AnrWatchdogState>, Condvar)>,
+    android_app: AndroidApp,
+    ignore_volume_keys: bool,
+) {
+    let (lock, cvar) = &*shared;
+    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    loop {
+        if guard.shutdown {
+            return;
+        }
+        let started = match guard.busy_since {
+            Some(t) => t,
+            None => {
+                guard.armed = false;
+                guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+                continue;
+            },
+        };
+        let elapsed = started.elapsed();
+        if elapsed < ANR_STALL_THRESHOLD {
+            let wait = ANR_STALL_THRESHOLD.saturating_sub(elapsed);
+            guard = cvar.wait_timeout(guard, wait).unwrap_or_else(|p| p.into_inner()).0;
+            continue;
+        }
+        guard.draining = true;
+        drop(guard);
+
+        let mut drained_now: usize = 0;
+        if let Ok(mut input_iter) = android_app.input_events_iter() {
+            loop {
+                let read = input_iter.next(|event| {
+                    if let InputEvent::KeyEvent(key) = event {
+                        if ignore_volume_keys
+                            && matches!(
+                                key.key_code(),
+                                Keycode::VolumeUp | Keycode::VolumeDown | Keycode::VolumeMute
+                            )
+                        {
+                            return InputStatus::Unhandled;
+                        }
+                    }
+                    InputStatus::Handled
+                });
+                if !read {
+                    break;
+                }
+                drained_now = drained_now.saturating_add(1);
+            }
+        }
+
+        guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        guard.drained_count = guard.drained_count.saturating_add(drained_now);
+        guard.draining = false;
+        cvar.notify_all();
+
+        if guard.shutdown {
+            return;
+        }
+        if guard.busy_since.is_some() {
+            guard =
+                cvar.wait_timeout(guard, ANR_DRAIN_INTERVAL).unwrap_or_else(|p| p.into_inner()).0;
+        }
+    }
+}
+
 pub struct EventLoop<T: 'static> {
     pub(crate) android_app: AndroidApp,
     window_target: event_loop::ActiveEventLoop,
@@ -244,6 +409,8 @@ pub struct EventLoop<T: 'static> {
     pen_hovering: bool,
     pen_touching: bool,
     pen_key_buttons: u32,
+    anr_watchdog: InputAnrWatchdog,
+    active_touches: Vec<(event::DeviceId, u64, PhysicalPosition<f64>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -300,6 +467,8 @@ impl<T: 'static> EventLoop<T> {
             pen_hovering: false,
             pen_touching: false,
             pen_key_buttons: 0,
+            anr_watchdog: InputAnrWatchdog::new(android_app.clone(), attributes.ignore_volume_keys),
+            active_touches: Vec::new(),
         })
     }
 
@@ -320,7 +489,12 @@ impl<T: 'static> EventLoop<T> {
 
             match event {
                 MainEvent::InitWindow { .. } => {
+                    let guard = self.anr_watchdog.enter();
                     callback(event::Event::Resumed, self.window_target());
+                    let drained = guard.finish();
+                    if drained > 0 {
+                        self.release_stale_inputs(drained, callback);
+                    }
                 },
                 MainEvent::TerminateWindow { .. } => {
                     callback(event::Event::Suspended, self.window_target());
@@ -430,6 +604,10 @@ impl<T: 'static> EventLoop<T> {
             },
         }
 
+        // Guard long user events, resizes, and redraw callbacks with the ANR input watchdog so
+        // AInputQueue stays acknowledged whenever android_main blocks for more than 1.5s.
+        let guard = self.anr_watchdog.enter();
+
         // Empty the user event buffer
         {
             while let Ok(event) = self.user_events_receiver.try_recv() {
@@ -462,6 +640,11 @@ impl<T: 'static> EventLoop<T> {
                 };
                 callback(event, self.window_target());
             }
+        }
+
+        let drained = guard.finish();
+        if drained > 0 {
+            self.release_stale_inputs(drained, callback);
         }
 
         // This is always the last event we dispatch before poll again
@@ -576,6 +759,32 @@ impl<T: 'static> EventLoop<T> {
                         let about = details(&pointer, motion_event.button_state(), contact);
                         let location =
                             PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
+                        let id = pointer.pointer_id() as u64;
+                        match phase {
+                            event::TouchPhase::Started => {
+                                if let Some(entry) = self
+                                    .active_touches
+                                    .iter_mut()
+                                    .find(|(d, tid, _)| *d == device_id && *tid == id)
+                                {
+                                    entry.2 = location;
+                                } else {
+                                    self.active_touches.push((device_id, id, location));
+                                }
+                            },
+                            event::TouchPhase::Moved => {
+                                if let Some(entry) = self
+                                    .active_touches
+                                    .iter_mut()
+                                    .find(|(d, tid, _)| *d == device_id && *tid == id)
+                                {
+                                    entry.2 = location;
+                                }
+                            },
+                            event::TouchPhase::Ended | event::TouchPhase::Cancelled => {
+                                self.active_touches.retain(|(d, tid, _)| !(*d == device_id && *tid == id));
+                            },
+                        }
                         trace!(
                             "Input event {device_id:?}, {phase:?}, loc={location:?}, \
                              pointer={pointer:?}"
@@ -586,7 +795,7 @@ impl<T: 'static> EventLoop<T> {
                                 device_id,
                                 phase,
                                 location,
-                                id: pointer.pointer_id() as u64,
+                                id,
                                 force: Some(Force::Normalized(pointer.pressure() as f64)),
                             }),
                         };
@@ -838,6 +1047,57 @@ impl<T: 'static> EventLoop<T> {
         }
         if pen && matches!(action, MotionAction::Cancel | MotionAction::HoverExit) {
             send(event::WindowEvent::CursorLeft { device_id }, self);
+        }
+    }
+
+    // SolidCraft: cancel any in-flight touches and mouse/pen buttons after the ANR watchdog drained
+    // queued input events so gestures do not remain stuck once a long frame finishes.
+    fn release_stale_inputs<F>(&mut self, drained: usize, callback: &mut F)
+    where
+        F: FnMut(event::Event<T>, &RootAEL),
+    {
+        tracing::info!("Android ANR input guard drained {drained} input event(s) during a long frame");
+        let window_id = window::WindowId(WindowId);
+        let stale_touches = std::mem::take(&mut self.active_touches);
+        for (device_id, id, location) in stale_touches {
+            let event = event::Event::WindowEvent {
+                window_id,
+                event: event::WindowEvent::Touch(event::Touch {
+                    device_id,
+                    phase: event::TouchPhase::Cancelled,
+                    location,
+                    id,
+                    force: None,
+                }),
+            };
+            callback(event, self.window_target());
+        }
+        let before = self.mouse_buttons;
+        self.mouse_buttons = ButtonState(0);
+        self.pen_button_contact = false;
+        self.pen_touching = false;
+        self.pen_key_buttons = 0;
+        if before.0 != 0 {
+            let device_id = event::DeviceId(DeviceId::dummy());
+            for (button, pressed) in [
+                (event::MouseButton::Left, before.primary()),
+                (event::MouseButton::Right, before.secondary()),
+                (event::MouseButton::Middle, before.teriary()),
+                (event::MouseButton::Back, before.back()),
+                (event::MouseButton::Forward, before.forward()),
+            ] {
+                if pressed {
+                    let event = event::Event::WindowEvent {
+                        window_id,
+                        event: event::WindowEvent::MouseInput {
+                            device_id,
+                            state: event::ElementState::Released,
+                            button,
+                        },
+                    };
+                    callback(event, self.window_target());
+                }
+            }
         }
     }
 
