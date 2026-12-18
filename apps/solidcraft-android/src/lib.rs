@@ -203,8 +203,7 @@ mod android {
                 }
             }
             let rect = ctx.content_rect();
-            let screen_pixels = (rect.width() * self.pixels_per_point).max(1.0)
-                * (rect.height() * self.pixels_per_point).max(1.0);
+            let screen_pixels = (rect.width() * self.pixels_per_point).max(1.0) * (rect.height() * self.pixels_per_point).max(1.0);
             let tier = self.thermal.tier();
             self.app.viewport.motion_scale = tier.motion_scale(screen_pixels);
             self.app.viewport.motion_lod_px = Some(tier.motion_lod_px());
@@ -417,16 +416,11 @@ mod android {
                 let saved_json = stored_prefs.as_deref().and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok());
                 let saved_msaa = saved_json
                     .as_ref()
-                    .and_then(|v| {
-                        v.pointer("/preferences/msaa")
-                            .or_else(|| v.get("msaa"))
-                            .and_then(serde_json::Value::as_u64)
-                    })
+                    .and_then(|v| v.pointer("/preferences/msaa").or_else(|| v.get("msaa")).and_then(serde_json::Value::as_u64))
                     .and_then(|m| u32::try_from(m).ok())
                     .filter(|m| solidcraft_ui_egui::prefs::MSAA.contains(m));
-                let pencil_mode_user_set = saved_json.as_ref().is_some_and(|v| {
-                    v.pointer("/preferences/pencil_mode").is_some() || v.get("pencil_mode").is_some()
-                });
+                let pencil_mode_user_set =
+                    saved_json.as_ref().is_some_and(|v| v.pointer("/preferences/pencil_mode").is_some() || v.get("pencil_mode").is_some());
                 if let Some(p) = stored_prefs.as_deref() {
                     app.load_prefs(p);
                 }
@@ -444,13 +438,8 @@ mod android {
                     // the desktop and web apps share (GLES draws 1x).
                     let depth = eframe::egui_wgpu::depth_format_from_bits(DEPTH_BITS, STENCIL_BITS);
                     let supported = solidcraft_ui_egui::gpu::supported_msaa_samples(&rs.adapter, &rs.device, rs.target_format, depth);
-                    let requested_msaa = saved_msaa.unwrap_or_else(|| {
-                        if pixels_per_point >= 1.75 && supported.contains(&2) {
-                            2
-                        } else {
-                            u32::from(MSAA)
-                        }
-                    });
+                    let requested_msaa =
+                        saved_msaa.unwrap_or_else(|| if pixels_per_point >= 1.75 && supported.contains(&2) { 2 } else { u32::from(MSAA) });
                     if saved_msaa.is_none() {
                         app.preferences.msaa = requested_msaa;
                     }

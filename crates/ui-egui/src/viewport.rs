@@ -26191,9 +26191,12 @@ mod tests {
             h.frame_with(vec![egui::Event::PointerMoved(outside + vec2(15.0 * step as f32, 10.0))]);
             assert!(h.app.viewport.boxsel.is_none(), "closing the pen wheel must not start boxsel");
         }
-        h.frame_with(vec![
-            egui::Event::PointerButton { pos: outside + vec2(60.0, 10.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
-        ]);
+        h.frame_with(vec![egui::Event::PointerButton {
+            pos: outside + vec2(60.0, 10.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
         assert!(h.app.viewport.boxsel.is_none());
     }
 

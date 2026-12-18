@@ -116,10 +116,7 @@ impl Pool for ThermalPool {
         std::thread::scope(|scope| {
             let mut helpers = Vec::with_capacity(limit.saturating_sub(1));
             for idx in 1..limit {
-                if let Ok(handle) = std::thread::Builder::new()
-                    .name(format!("solidcraft-par-{idx}"))
-                    .stack_size(STACK)
-                    .spawn_scoped(scope, run_loop)
+                if let Ok(handle) = std::thread::Builder::new().name(format!("solidcraft-par-{idx}")).stack_size(STACK).spawn_scoped(scope, run_loop)
                 {
                     helpers.push(handle);
                 }
@@ -153,12 +150,7 @@ pub struct ThermalGovernor {
 impl Default for ThermalGovernor {
     fn default() -> Self {
         let total_cores = std::thread::available_parallelism().map_or(4, usize::from);
-        Self {
-            tier: ThermalTier::Cool,
-            total_cores,
-            last_activity: Instant::now(),
-            last_refresh_hz: None,
-        }
+        Self { tier: ThermalTier::Cool, total_cores, last_activity: Instant::now(), last_refresh_hz: None }
     }
 }
 

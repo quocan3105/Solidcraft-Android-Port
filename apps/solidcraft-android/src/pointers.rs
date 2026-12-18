@@ -72,16 +72,7 @@ impl From<winit::platform::android::PointerDetails> for Details {
             PointerTool::Palm => Tool::Palm,
             PointerTool::Unknown => Tool::Unknown,
         };
-        Details {
-            tool,
-            id: d.id,
-            barrel: d.barrel,
-            side: d.side,
-            contact: d.contact,
-            pressure: d.pressure,
-            tilt: d.tilt,
-            touch_major: d.touch_major,
-        }
+        Details { tool, id: d.id, barrel: d.barrel, side: d.side, contact: d.contact, pressure: d.pressure, tilt: d.tilt, touch_major: d.touch_major }
     }
 }
 
@@ -263,25 +254,15 @@ impl AndroidPointers {
                 }
                 let major_pt = details
                     .filter(|d| {
-                        d.id == touch.id
-                            && d.touch_major.is_finite()
-                            && d.touch_major > 0.0
-                            && pixels_per_point.is_finite()
-                            && pixels_per_point > 0.0
+                        d.id == touch.id && d.touch_major.is_finite() && d.touch_major > 0.0 && pixels_per_point.is_finite() && pixels_per_point > 0.0
                     })
                     .map_or(0.0, |d| d.touch_major / pixels_per_point);
                 let is_palm_down = touch.phase == TouchPhase::Started
                     && details.is_some_and(|d| {
-                        d.id == touch.id
-                            && (d.tool == Tool::Palm
-                                || (self.pen_proximity()
-                                    && d.tool == Tool::Finger
-                                    && major_pt > PALM_MAJOR_PT))
+                        d.id == touch.id && (d.tool == Tool::Palm || (self.pen_proximity() && d.tool == Tool::Finger && major_pt > PALM_MAJOR_PT))
                     });
                 if is_palm_down {
-                    if !self.palm_touches.contains(&touch.id)
-                        && self.palm_touches.len() < MAX_CONTACTS
-                    {
+                    if !self.palm_touches.contains(&touch.id) && self.palm_touches.len() < MAX_CONTACTS {
                         self.palm_touches.push(touch.id);
                     }
                     return;
@@ -606,15 +587,8 @@ mod tests {
     #[test]
     fn stylus_tip_and_eraser_via_mouse_events() {
         let mut p = AndroidPointers::default();
-        let move_evt = |x, y| WindowEvent::CursorMoved {
-            device_id: DeviceId::dummy(),
-            position: PhysicalPosition::new(x, y),
-        };
-        let left_btn = |state| WindowEvent::MouseInput {
-            device_id: DeviceId::dummy(),
-            state,
-            button: MouseButton::Left,
-        };
+        let move_evt = |x, y| WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x, y) };
+        let left_btn = |state| WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button: MouseButton::Left };
         let tip_down = Details { contact: true, pressure: 0.6, ..pen(7, true, false) };
         p.note(&move_evt(100.0, 200.0), Some(tip_down), 2.0);
         p.note(&left_btn(ElementState::Pressed), Some(tip_down), 2.0);
@@ -638,18 +612,16 @@ mod tests {
     fn palm_and_large_contact_near_pen_are_stripped() {
         let mut p = AndroidPointers::default();
         let hover = Details { contact: false, ..pen(1, false, false) };
-        p.note(
-            &WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(50.0, 50.0) },
-            Some(hover),
-            2.0,
-        );
-        let palm_touch = |id, phase| WindowEvent::Touch(winit::event::Touch {
-            device_id: DeviceId::dummy(),
-            phase,
-            location: PhysicalPosition::new(200.0, 300.0),
-            force: None,
-            id,
-        });
+        p.note(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(50.0, 50.0) }, Some(hover), 2.0);
+        let palm_touch = |id, phase| {
+            WindowEvent::Touch(winit::event::Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: PhysicalPosition::new(200.0, 300.0),
+                force: None,
+                id,
+            })
+        };
         let palm_details = Details { tool: Tool::Palm, id: 10, touch_major: 16.0, tilt: None, ..pen(10, true, false) };
         let large_finger = Details { tool: Tool::Finger, id: 11, touch_major: 90.0, tilt: None, ..pen(11, true, false) };
         let normal_finger = Details { tool: Tool::Finger, id: 12, touch_major: 16.0, tilt: None, ..pen(12, true, false) };
@@ -682,11 +654,7 @@ mod tests {
         let mut p = AndroidPointers::default();
         let hovering = Some(pen(1, false, false));
         let mut keep_x = |x: f64| -> bool {
-            p.note(
-                &WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x, 20.0) },
-                hovering,
-                1.0,
-            );
+            p.note(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x, 20.0) }, hovering, 1.0);
             let mut ev = vec![egui::Event::PointerMoved(Pos2::new(x as f32, 20.0))];
             p.steady_hover(&mut ev);
             !ev.is_empty()

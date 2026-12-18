@@ -6195,13 +6195,7 @@ impl SolveApp {
 
     /// SolidCraft (Android port): process raw pointer input on Android with Pencil mode,
     /// hover-proximity palm rejection, and Settings › Pen & Touch button jobs.
-    pub fn raw_input_hook_android(
-        &mut self,
-        ctx: &egui::Context,
-        raw: &mut egui::RawInput,
-        input: input_sources::PointerFrame,
-        pen_proximity: bool,
-    ) {
+    pub fn raw_input_hook_android(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, input: input_sources::PointerFrame, pen_proximity: bool) {
         if input.lost {
             select_other::cancel_area_chip_touch(self, raw);
         } else {
