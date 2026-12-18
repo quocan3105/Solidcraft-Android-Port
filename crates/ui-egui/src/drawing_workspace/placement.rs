@@ -5,7 +5,7 @@ use solidcraft_engine::doc::Document;
 use solidcraft_engine::doc::drawing::{
     Drawing,
     fold::Axonometry,
-    view::{Beside, kept_turn},
+    view::{Beside, ViewKind, kept_turn},
 };
 use solidcraft_engine::doc::drawing_view::ViewDirection;
 use solidcraft_engine::doc::ids::encode;
@@ -42,6 +42,28 @@ const SCALES: [&str; 15] = ["1:200", "1:100", "1:50", "1:20", "1:10", "1:5", "1:
 /// Where the panel starts: 1:1.
 const FULL_SIZE: usize = 8;
 const STYLES: [VisualStyle; 2] = [VisualStyle::Visible, VisualStyle::VisibleHidden];
+
+// SolidCraft Android port: remember base view placement choices and commit pending edits on finish
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PlacementDefaults {
+    pub(super) orientation: NamedView,
+    pub(super) scale: usize,
+    pub(super) typed_scale: String,
+    pub(super) as_sheet: bool,
+    pub(super) style: usize,
+}
+
+impl Default for PlacementDefaults {
+    fn default() -> Self {
+        Self {
+            orientation: NamedView::Front,
+            scale: FULL_SIZE,
+            typed_scale: String::new(),
+            as_sheet: true,
+            style: usize::from(cfg!(target_os = "android")),
+        }
+    }
+}
 
 /// Parse an angle typed in degrees (with an optional `°` or `deg` suffix), normalized to
 /// `0..360°` in steps of `0.01°` via [`kept_turn`].
@@ -155,6 +177,8 @@ pub(super) struct Placement {
     /// The occurrence path a base view draws (`None`: the whole design).
     source: Option<Vec<u64>>,
     key: Option<(u64, Value)>,
+    /// Whether the panel's own fields were edited since they were last applied to the parent view.
+    pub(super) pending: bool,
     preview: Option<Marks>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<std::sync::mpsc::Receiver<Option<Marks>>>,
@@ -162,22 +186,78 @@ pub(super) struct Placement {
 
 impl Placement {
     pub(super) fn new(app: &SolveApp) -> Option<Self> {
+        let defaults = &app.drawing_workspace.placement_defaults;
         Some(Self {
             owner: (app.session.uid, app.session.drawing("drawing.view.base").ok()?.id, super::active_sheet(app)?),
-            orientation: NamedView::Front,
+            orientation: defaults.orientation,
             angle: "0".into(),
-            scale: FULL_SIZE,
-            typed_scale: String::new(),
-            as_sheet: true,
-            style: 0,
+            scale: defaults.scale,
+            typed_scale: defaults.typed_scale.clone(),
+            as_sheet: defaults.as_sheet,
+            style: defaults.style.min(STYLES.len().saturating_sub(1)),
             parent: None,
             orientable: true,
             source: None,
             key: None,
+            pending: false,
             preview: None,
             #[cfg(not(target_arch = "wasm32"))]
             worker: None,
         })
+    }
+
+    /// Keeps the choices made in this panel for the next base view, and its projected views.
+    pub(super) fn remember_into(&self, defaults: &mut PlacementDefaults) {
+        defaults.scale = self.scale;
+        defaults.typed_scale = self.typed_scale.clone();
+        defaults.as_sheet = self.as_sheet;
+        defaults.style = self.style;
+        if self.orientable {
+            defaults.orientation = self.orientation;
+        }
+    }
+
+    /// Writes the panel's edited fields to the placed base view (its parent), when they differ.
+    pub(super) fn apply_pending_to_parent(&self, app: &mut SolveApp) {
+        let Some(parent) = self.parent else { return };
+        if !self.pending {
+            return;
+        }
+        let mut settings = serde_json::Map::new();
+        {
+            let Ok(drawing) = app.session.drawing("drawing.view.edit") else { return };
+            let Some(view) = drawing.view(parent) else { return };
+            let Ok(resolved) = drawing.resolve_view(parent) else { return };
+            if resolved.visual_style.value != self.style() {
+                settings.insert("visual_style".into(), json!(self.style()));
+            }
+            let sheet_scale = drawing.own_scale(self.owner.2);
+            if sheet_scale.is_some() && self.as_sheet {
+                if view.settings.scale.is_some() {
+                    settings.insert("scale".into(), Value::Null);
+                }
+            } else if let Some(typed) = self.own_scale()
+                && let Ok(scale) = typed.parse::<Scale>()
+                && (resolved.scale.value.to_string() != typed || (sheet_scale.is_some() && view.settings.scale.is_none()))
+            {
+                settings.insert("scale".into(), json!(scale));
+            }
+            if self.orientable
+                && let Some(degrees) = parse_angle_deg(&self.angle)
+                && let ViewKind::Base { view: direction, .. } = &view.kind
+            {
+                let wanted = ViewDirection::rotated(self.orientation, degrees);
+                if *direction != wanted {
+                    settings.insert("view".into(), json!(wanted));
+                }
+            }
+        }
+        if settings.is_empty() {
+            return;
+        }
+        if let Err(error) = app.run("drawing.view.edit", json!({"view": encode(parent), "set": settings})) {
+            app.set_status(error, true);
+        }
     }
 
     pub(super) fn from_parent(app: &SolveApp, parent: u64) -> Option<Self> {
@@ -333,6 +413,11 @@ impl Placement {
     /// Draws the Base View fields. When a chip, quarter-turn or committed angle should take effect
     /// now, returns the placed base view (if any) with that named view and in-plane turn.
     pub(super) fn fields(&mut self, ui: &mut egui::Ui, doc: &Document, sheet_scale: Option<Scale>) -> Option<(Option<u64>, NamedView, f64)> {
+        let before_style = self.style;
+        let before_scale = self.scale;
+        let before_as_sheet = self.as_sheet;
+        let before_typed_scale = self.typed_scale.clone();
+        let before_orientation = (self.orientation, self.angle.clone());
         ui_kit::section_heading(ui, tr!("ui.drawing_panel.orientation"));
         ui_kit::text(
             ui,
@@ -366,12 +451,20 @@ impl Placement {
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             ui_kit::choice_row(ui, tr!("ui.drawing_panel.model"), "base_view_model", &mut chosen, &labels);
             self.source = choices.get(chosen).and_then(|(_, path)| path.clone());
-            self.scale_field(ui, sheet_scale);
-            let styles = ["ui.drawing_panel.visible", "ui.drawing_panel.hidden"].map(tr_by_id);
-            ui_kit::choice_row(ui, tr!("ui.drawing_panel.visual_style"), "base_view_style", &mut self.style, &styles);
         });
+        self.scale_field(ui, sheet_scale);
+        let styles = ["ui.drawing_panel.visible", "ui.drawing_panel.hidden"].map(tr_by_id);
+        ui_kit::choice_row(ui, tr!("ui.drawing_panel.visual_style"), "base_view_style", &mut self.style, &styles);
         if self.parent.is_none() {
             super::panels::pending(ui, tr!("ui.drawing_panel.standard_views"));
+        }
+        if before_style != self.style
+            || before_scale != self.scale
+            || before_as_sheet != self.as_sheet
+            || before_typed_scale != self.typed_scale
+            || before_orientation != (self.orientation, self.angle.clone())
+        {
+            self.pending = true;
         }
         if pick.apply { parse_angle_deg(&self.angle).map(|degrees| (self.parent, self.orientation, degrees)) } else { None }
     }

@@ -226,15 +226,70 @@ fn another_name(app: &SolveApp) -> Option<String> {
     (2..=drawings.len() + 2).map(|n| format!("{base} {n}")).find(|name| drawings.iter().all(|d| d.name != *name))
 }
 
+// SolidCraft Android port: default new 2D drawings to ISO/TCVN first-angle projection with hidden lines and centre marks
+#[cfg(any(target_os = "android", test))]
+pub(super) fn apply_iso_create_defaults(params: &mut Value) {
+    if let Some(object) = params.as_object_mut()
+        && !object.contains_key("template")
+        && !object.contains_key("projection")
+    {
+        object.insert("projection".into(), json!("first"));
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn apply_iso_standard_view_defaults(app: &mut SolveApp) {
+    use solidcraft_engine::doc::drawing::view::ViewKind;
+    use solidcraft_engine::doc::ids::encode;
+
+    let (base_ids, ortho_ids, pictorial_ids) = {
+        let Some(open) = app.session.open_drawing else { return };
+        let Some(drawing) = app.session.doc.drawings.iter().find(|drawing| drawing.id == open) else { return };
+        let mut base_ids = Vec::new();
+        let mut ortho_ids = Vec::new();
+        let mut pictorial_ids = Vec::new();
+        for view in &drawing.views {
+            match &view.kind {
+                ViewKind::Base { .. } => {
+                    base_ids.push(view.id);
+                    ortho_ids.push(view.id);
+                }
+                ViewKind::Projected { .. } => ortho_ids.push(view.id),
+                ViewKind::Pictorial { .. } => pictorial_ids.push(view.id),
+                _ => {}
+            }
+        }
+        (base_ids, ortho_ids, pictorial_ids)
+    };
+    for id in base_ids {
+        let _ = app.run("drawing.view.edit", json!({"view": encode(id), "set": {"visual_style": "visible_hidden"}}));
+    }
+    for id in pictorial_ids {
+        let _ = app.run("drawing.view.edit", json!({"view": encode(id), "set": {"visual_style": "visible"}}));
+    }
+    for id in ortho_ids {
+        let _ = app.run("drawing.auto_center_mark.set", json!({"view": encode(id), "enabled": true}));
+    }
+}
+
 fn create(app: &mut SolveApp, mut params: Value) -> bool {
     if params.get("name").is_none()
         && let Some(name) = another_name(app)
     {
         params["name"] = json!(name);
     }
+    let standard_views = params.get("standard_views").and_then(Value::as_bool).unwrap_or(false);
+    #[cfg(target_os = "android")]
+    apply_iso_create_defaults(&mut params);
+    #[cfg(not(target_os = "android"))]
+    let _ = standard_views;
     match app.run("drawing.create", params) {
         Ok(_) => {
             app.drawing_workspace.return_to = None;
+            #[cfg(target_os = "android")]
+            if standard_views {
+                apply_iso_standard_view_defaults(app);
+            }
             crate::drawing_sheet_page::fit(app);
             if app.preferences.design_sub_tab_sheets {
                 let owner = app

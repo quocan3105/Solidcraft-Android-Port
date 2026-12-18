@@ -43,6 +43,9 @@ pub struct State {
     previous_tab: Option<String>,
     sheets_override: Option<((u64, u64), bool)>,
     pub settings_open: bool,
+    // SolidCraft Android port: keep sheet settings text drafts and base view placement choices
+    pub(super) sheet_settings_draft: panels::SheetSettingsDraft,
+    pub(super) placement_defaults: placement::PlacementDefaults,
     sheet_notice: Option<panels::SheetNotice>,
     options: Option<Tool>,
     placement: Option<placement::Placement>,
@@ -542,6 +545,7 @@ pub(crate) fn selected_objects(app: &SolveApp) -> Vec<u64> {
 /// Settings and Apply Drawing Template windows are not the inspector: they stay beside it and
 /// beside each other, and each closes itself when Drawing, its tab or its drawing goes.
 pub fn close_panel(app: &mut SolveApp) -> bool {
+    panels::flush_sheet_settings(app);
     let open = app.drawing_workspace.settings_open
         || app.drawing_workspace.options.is_some()
         || app.drawing_workspace.add_sheet.is_some()
@@ -1820,6 +1824,11 @@ fn panel_fields(app: &mut SolveApp, ui: &mut egui::Ui) {
                 placement::apply_orientation(app, parent, named, degrees);
             }
             ui.ctx().request_repaint();
+        }
+        placement.remember_into(&mut app.drawing_workspace.placement_defaults);
+        if placement.parent.is_some() {
+            placement.apply_pending_to_parent(app);
+            placement.pending = false;
         }
         if finished {
             close_panel(app);
@@ -5070,5 +5079,124 @@ mod tests {
         assert_eq!(views(&h), 1);
         assert_eq!(h.app.session.doc.features.len(), features);
         assert_eq!(h.app.session.open_drawing, drawing);
+    }
+
+    #[test]
+    fn sheet_settings_draft_flushes_on_close_panel() {
+        use serde_json::json;
+
+        let mut h = Harness::new();
+        h.app.preferences.workspace_follows_view = false;
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
+        crate::workspace::enter(&mut h.app, "drawing").unwrap();
+        h.app.run("drawing.create", json!({})).unwrap();
+        let sheet_id = h.app.session.drawing("drawing.inspect").unwrap().sheets[0].id;
+        h.app.drawing_workspace.sheet_settings_draft = super::panels::SheetSettingsDraft {
+            owner: Some((h.app.session.uid, sheet_id)),
+            name: Some("BanVe_Test".into()),
+            scale: Some("1:2".into()),
+            dpi: Some("240".into()),
+        };
+        h.app.drawing_workspace.settings_open = true;
+        close_panel(&mut h.app);
+        let sheet = h.app.session.drawing("drawing.inspect").unwrap().sheets[0].clone();
+        assert_eq!(sheet.name, "BanVe_Test");
+        assert_eq!(sheet.scale, Some("1:2".parse::<solidcraft_engine::geom::drawing_view::Scale>().unwrap()));
+        assert!((sheet.dpi - 240.0).abs() < 1e-6);
+        assert_eq!(h.app.drawing_workspace.sheet_settings_draft, super::panels::SheetSettingsDraft::default());
+    }
+
+    #[test]
+    fn base_view_finish_remembers_defaults_and_flushes_parent() {
+        use serde_json::json;
+        use solidcraft_engine::render::VisualStyle;
+
+        let mut h = Harness::new();
+        h.app.preferences.workspace_follows_view = false;
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
+        crate::workspace::enter(&mut h.app, "drawing").unwrap();
+        h.app.run("drawing.create", json!({})).unwrap();
+
+        h.app.drawing_workspace.placement_defaults.style = 1;
+        let mut placement = super::placement::Placement::new(&h.app).unwrap();
+        assert!(placement.choose_scale("1:5"));
+        placement.remember_into(&mut h.app.drawing_workspace.placement_defaults);
+        assert_eq!(h.app.drawing_workspace.placement_defaults.style, 1);
+        let remembered = {
+            let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+            super::placement::Placement::new(&h.app).unwrap().request(&drawing).unwrap()
+        };
+        assert_eq!(remembered["scale"], json!("1:5"));
+        assert_eq!(remembered["visual_style"], json!("visible_hidden"));
+
+        let made = h
+            .app
+            .run(
+                "drawing.view.base",
+                json!({
+                    "sheet": "Sheet 1",
+                    "view": "front",
+                    "scale": "1:1",
+                    "position_mm": [150, 150],
+                    "visual_style": "visible"
+                }),
+            )
+            .unwrap();
+        let base = solidcraft_engine::doc::ids::decode(made["view"].as_str().unwrap()).unwrap();
+        let before = {
+            let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+            drawing.resolve_view(base).unwrap().visual_style.value
+        };
+        assert_eq!(before, VisualStyle::Visible);
+        let mut pending = super::placement::Placement::from_parent(&h.app, base).unwrap();
+        pending.pending = true;
+        pending.apply_pending_to_parent(&mut h.app);
+        let after = {
+            let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+            drawing.resolve_view(base).unwrap().visual_style.value
+        };
+        assert_eq!(after, VisualStyle::VisibleHidden);
+    }
+
+    #[test]
+    fn android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks() {
+        use serde_json::json;
+        use solidcraft_engine::doc::drawing::view::ViewKind;
+        use solidcraft_engine::geom::cell::Projection;
+        use solidcraft_engine::render::VisualStyle;
+
+        let mut h = Harness::new();
+        h.app.preferences.workspace_follows_view = false;
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
+        crate::workspace::enter(&mut h.app, "drawing").unwrap();
+        let mut params = json!({"standard_views": true});
+        super::first_sheet::apply_iso_create_defaults(&mut params);
+        h.app.run("drawing.create", params).unwrap();
+        super::first_sheet::apply_iso_standard_view_defaults(&mut h.app);
+
+        let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+        assert_eq!(drawing.projection, Projection::First);
+        let mut ortho = 0;
+        let mut pictorial = 0;
+        for view in &drawing.views {
+            let resolved = drawing.resolve_view(view.id).unwrap();
+            match &view.kind {
+                ViewKind::Base { .. } | ViewKind::Projected { .. } => {
+                    assert_eq!(resolved.visual_style.value, VisualStyle::VisibleHidden);
+                    assert!(view.centre_marks.is_some(), "view {} has no centre marks", view.id);
+                    ortho += 1;
+                }
+                ViewKind::Pictorial { .. } => {
+                    assert_eq!(resolved.visual_style.value, VisualStyle::Visible);
+                    pictorial += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(ortho > 0, "standard views include base and projected views");
+        assert!(pictorial > 0, "standard views include a pictorial view");
     }
 }

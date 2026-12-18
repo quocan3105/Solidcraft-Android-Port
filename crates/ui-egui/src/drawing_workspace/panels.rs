@@ -23,6 +23,15 @@ use crate::SolveApp;
 use crate::drawing_sheet_page::{active_sheet, select_sheet};
 use crate::ui_kit::{self, BackingTooltipExt as _, Button};
 
+// SolidCraft Android port: flush sheet settings text drafts on panel close
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SheetSettingsDraft {
+    pub(super) owner: Option<(u64, u64)>,
+    pub(super) name: Option<String>,
+    pub(super) scale: Option<String>,
+    pub(super) dpi: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tool {
     Base,
@@ -1372,12 +1381,78 @@ fn change_drawing(app: &mut SolveApp, key: &str, value: Value) {
     }
 }
 
+/// The sheet's name: kept when it is not empty, within [`MAX_NAME_BYTES`], and different.
+fn commit_sheet_name(app: &mut SolveApp, sheet_id: u64, current_name: &str, text: &str) {
+    if !text.trim().is_empty() && text.len() <= MAX_NAME_BYTES && text != current_name {
+        change_sheet(app, sheet_id, "name", json!(text));
+    }
+}
+
 /// The scale the sheet's views follow: empty for none. An entry that can't be read is dropped.
+fn commit_sheet_scale(app: &mut SolveApp, sheet_id: u64, current_scale: Option<Scale>, text: &str) {
+    let typed = text.trim();
+    if typed.is_empty() && current_scale.is_some() {
+        change_sheet(app, sheet_id, "scale", Value::Null);
+    } else if let Ok(scale) = typed.parse::<Scale>()
+        && current_scale != Some(scale)
+    {
+        change_sheet(app, sheet_id, "scale", json!(scale));
+    }
+}
+
+/// The picture's resolution: kept when it reads as a number within [`MIN_DPI`]..=[`MAX_DPI`] and
+/// differs from the sheet's.
+fn commit_sheet_dpi(app: &mut SolveApp, sheet_id: u64, current_dpi: f64, text: &str) {
+    if let Ok(value) = text.trim().parse::<f64>()
+        && (MIN_DPI..=MAX_DPI).contains(&value)
+        && value != current_dpi
+    {
+        change_sheet(app, sheet_id, "dpi", json!(value));
+    }
+}
+
+/// Commits any text left in the sheet settings fields when their panel closes, so a value typed
+/// but not yet entered is not lost.
+pub(super) fn flush_sheet_settings(app: &mut SolveApp) {
+    let draft = std::mem::take(&mut app.drawing_workspace.sheet_settings_draft);
+    if draft.name.is_none() && draft.scale.is_none() && draft.dpi.is_none() {
+        return;
+    }
+    let Some((uid, sheet_id)) = draft.owner else { return };
+    if uid != app.session.uid {
+        return;
+    }
+    let Some(drawing_id) = app.session.open_drawing else { return };
+    let Some((current_name, current_scale, current_dpi)) = app
+        .session
+        .doc
+        .drawings
+        .iter()
+        .find(|drawing| drawing.id == drawing_id)
+        .and_then(|drawing| drawing.sheets.iter().find(|sheet| sheet.id == sheet_id))
+        .map(|sheet| (sheet.name.clone(), sheet.scale, sheet.dpi))
+    else {
+        return;
+    };
+    if let Some(text) = &draft.name {
+        commit_sheet_name(app, sheet_id, &current_name, text);
+    }
+    if let Some(text) = &draft.scale {
+        commit_sheet_scale(app, sheet_id, current_scale, text);
+    }
+    if let Some(text) = &draft.dpi {
+        commit_sheet_dpi(app, sheet_id, current_dpi, text);
+    }
+}
+
 fn sheet_scale_field(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
-    let context = ui.ctx().clone();
-    let id = ui.make_persistent_id(("sheet_settings_scale", app.session.uid, sheet.id));
-    let saved = || sheet.scale.map(|scale| scale.to_string()).unwrap_or_default();
-    let mut text = context.data(|data| data.get_temp::<String>(id)).unwrap_or_else(saved);
+    let owner = (app.session.uid, sheet.id);
+    if app.drawing_workspace.sheet_settings_draft.owner != Some(owner) {
+        app.drawing_workspace.sheet_settings_draft = SheetSettingsDraft { owner: Some(owner), ..Default::default() };
+    }
+    let current_scale = sheet.scale;
+    let saved = || current_scale.map(|scale| scale.to_string()).unwrap_or_default();
+    let mut text = app.drawing_workspace.sheet_settings_draft.scale.clone().unwrap_or_else(saved);
     let label = tr!("ui.scale");
     let (enter, response) = ui_kit::row(ui, label, |ui| ui_kit::text_field_reserving(ui, &mut text, tr!("ui.drawing_panel.none"), 0.0));
     crate::scenario::publish_target("drawing:settings:scale", response.rect);
@@ -1385,36 +1460,32 @@ fn sheet_scale_field(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
         settings_note(ui, "ui.drawing_settings.sheet_scale_help");
     });
     if enter || response.lost_focus() {
-        let typed = text.trim();
-        if typed.is_empty() && sheet.scale.is_some() {
-            change_sheet(app, sheet.id, "scale", Value::Null);
-        } else if let Ok(scale) = typed.parse::<Scale>()
-            && sheet.scale != Some(scale)
-        {
-            change_sheet(app, sheet.id, "scale", json!(scale));
-        }
-        context.data_mut(|data| data.remove::<String>(id));
+        commit_sheet_scale(app, sheet.id, current_scale, &text);
+        app.drawing_workspace.sheet_settings_draft.scale = None;
     } else if response.changed() {
-        context.data_mut(|data| data.insert_temp(id, text));
+        app.drawing_workspace.sheet_settings_draft.owner = Some(owner);
+        app.drawing_workspace.sheet_settings_draft.scale = Some(text);
     }
 }
 
 fn sheet_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
-    let context = ui.ctx().clone();
-    let name_id = ui.make_persistent_id(("sheet_settings_name", app.session.uid, sheet.id));
-    let mut name = context.data(|data| data.get_temp::<String>(name_id)).unwrap_or_else(|| sheet.name.clone());
+    let owner = (app.session.uid, sheet.id);
+    if app.drawing_workspace.sheet_settings_draft.owner != Some(owner) {
+        app.drawing_workspace.sheet_settings_draft = SheetSettingsDraft { owner: Some(owner), ..Default::default() };
+    }
+    let current_name = sheet.name.clone();
+    let mut name = app.drawing_workspace.sheet_settings_draft.name.clone().unwrap_or_else(|| current_name.clone());
     ui_kit::section_heading(ui, tr!("ui.drawing_panel.sheet"));
     let (enter, response) = ui_kit::row(ui, tr!("ui.drawing_panel.name"), |ui| ui_kit::text_field_reserving(ui, &mut name, "", 0.0));
     if app.drawing_workspace.rename_sheet.take() == Some(sheet.id) {
         response.request_focus();
     }
     if enter || response.lost_focus() {
-        if !name.trim().is_empty() && name.len() <= MAX_NAME_BYTES && name != sheet.name {
-            change_sheet(app, sheet.id, "name", json!(name));
-        }
-        context.data_mut(|data| data.remove::<String>(name_id));
+        commit_sheet_name(app, sheet.id, &current_name, &name);
+        app.drawing_workspace.sheet_settings_draft.name = None;
     } else if response.changed() {
-        context.data_mut(|data| data.insert_temp(name_id, name));
+        app.drawing_workspace.sheet_settings_draft.owner = Some(owner);
+        app.drawing_workspace.sheet_settings_draft.name = Some(name);
     }
 
     next_sheet_section(ui, "ui.drawing_panel.paper");
@@ -1452,8 +1523,8 @@ fn sheet_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
         let value = if orientation == 0 { Orientation::Landscape } else { Orientation::Portrait };
         change_sheet(app, sheet.id, "orientation", json!(value));
     }
-    let dpi_id = ui.make_persistent_id(("sheet_settings_dpi", app.session.uid, sheet.id));
-    let mut dpi = context.data(|data| data.get_temp::<String>(dpi_id)).unwrap_or_else(|| sheet.dpi.to_string());
+    let current_dpi = sheet.dpi;
+    let mut dpi = app.drawing_workspace.sheet_settings_draft.dpi.clone().unwrap_or_else(|| current_dpi.to_string());
     let picture = tr!("ui.drawing_settings.picture");
     let (enter, response) = ui_kit::row(ui, picture, |ui| {
         let t = Tokens::get();
@@ -1471,15 +1542,11 @@ fn sheet_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
         settings_note(ui, "ui.drawing_settings.picture_help");
     });
     if enter || response.lost_focus() {
-        if let Ok(value) = dpi.parse::<f64>()
-            && (MIN_DPI..=MAX_DPI).contains(&value)
-            && value != sheet.dpi
-        {
-            change_sheet(app, sheet.id, "dpi", json!(value));
-        }
-        context.data_mut(|data| data.remove::<String>(dpi_id));
+        commit_sheet_dpi(app, sheet.id, current_dpi, &dpi);
+        app.drawing_workspace.sheet_settings_draft.dpi = None;
     } else if response.changed() {
-        context.data_mut(|data| data.insert_temp(dpi_id, dpi));
+        app.drawing_workspace.sheet_settings_draft.owner = Some(owner);
+        app.drawing_workspace.sheet_settings_draft.dpi = Some(dpi);
     }
     sheet_scale_field(app, ui, sheet);
     next_sheet_section(ui, "ui.drawing_panel.border_title");

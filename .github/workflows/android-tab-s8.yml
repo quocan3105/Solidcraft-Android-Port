@@ -180,7 +180,10 @@ jobs:
           cargo test --profile ci -p solidcraft-ui-egui --lib -- \
             pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers \
             a_press_that_closes_the_pen_wheel_does_not_start_a_selection_box \
-            motion_scale_scales_while_moving_and_restores_when_settled
+            motion_scale_scales_while_moving_and_restores_when_settled \
+            sheet_settings_draft_flushes_on_close_panel \
+            base_view_finish_remembers_defaults_and_flushes_parent \
+            android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks
 
   verify-lint-wasm:
     name: Verify Clippy (arm64-v8a) & WASM Check

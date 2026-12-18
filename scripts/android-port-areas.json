@@ -197,6 +197,36 @@
           "count": 1
         }
       ]
+    },
+    {
+      "name": "2D Drawings (ISO/TCVN)",
+      "why": "New 2D drawings default to ISO/TCVN first-angle projection with visible and hidden lines and automatic centre marks on standard views, and sheet settings and base view placement choices survive panel close in the Android port",
+      "files": [
+        "crates/ui-egui/src/drawing_workspace.rs",
+        "crates/ui-egui/src/drawing_workspace/panels.rs",
+        "crates/ui-egui/src/drawing_workspace/placement.rs",
+        "crates/ui-egui/src/drawing_workspace/first_sheet.rs"
+      ],
+      "tests": [
+        "solidcraft-ui-egui --lib sheet_settings_draft_flushes_on_close_panel base_view_finish_remembers_defaults_and_flushes_parent android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks"
+      ],
+      "markers": [
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/panels.rs",
+          "pattern": "SolidCraft Android port: flush sheet settings text drafts on panel close",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/placement.rs",
+          "pattern": "SolidCraft Android port: remember base view placement choices and commit pending edits on finish",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/first_sheet.rs",
+          "pattern": "SolidCraft Android port: default new 2D drawings to ISO/TCVN first-angle projection with hidden lines and centre marks",
+          "count": 1
+        }
+      ]
     }
   ]
 }
