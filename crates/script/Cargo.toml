@@ -25,3 +25,8 @@ serde_json = { workspace = true }
 # (src/ts/unavailable.rs). Keep this list and the `cfg` in src/ts/mod.rs the same.
 [target.'cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd")))'.dependencies]
 rquickjs = { workspace = true }
+
+# SolidCraft Android port: QuickJS has no shipped bindings for Android either, so bindgen makes them
+# there, from the NDK's headers (cargo-ndk names them); the build needs libclang (docs/android.md).
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { workspace = true, features = ["bindgen"] }
