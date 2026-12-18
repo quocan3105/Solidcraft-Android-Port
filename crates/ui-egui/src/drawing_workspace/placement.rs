@@ -169,7 +169,7 @@ pub(super) struct Placement {
     /// Whether a base view follows its sheet's scale, when the sheet has one; `scale` otherwise.
     as_sheet: bool,
     style: usize,
-    parent: Option<u64>,
+    pub(super) parent: Option<u64>,
     /// Whether the Orientation buttons can act: on the base view being placed, or on a parent that
     /// is a base view. A projected parent looks from its side of its own parent, and the command
     /// refuses to turn it (#31852).
@@ -282,6 +282,16 @@ impl Placement {
     #[cfg(test)]
     pub(super) fn choose_source(&mut self, path: Option<Vec<u64>>) {
         self.source = path;
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_style(&mut self, style: usize) {
+        self.style = style.min(STYLES.len().saturating_sub(1));
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_parent(&mut self, parent: Option<u64>) {
+        self.parent = parent;
     }
 
     #[cfg(test)]
