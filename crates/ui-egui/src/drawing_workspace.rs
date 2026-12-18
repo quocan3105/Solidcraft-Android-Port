@@ -44,8 +44,8 @@ pub struct State {
     sheets_override: Option<((u64, u64), bool)>,
     pub settings_open: bool,
     // SolidCraft Android port: keep sheet settings text drafts and base view placement choices
-    pub(super) sheet_settings_draft: panels::SheetSettingsDraft,
-    pub(super) placement_defaults: placement::PlacementDefaults,
+    sheet_settings_draft: panels::SheetSettingsDraft,
+    placement_defaults: placement::PlacementDefaults,
     sheet_notice: Option<panels::SheetNotice>,
     options: Option<Tool>,
     placement: Option<placement::Placement>,
@@ -5118,19 +5118,6 @@ mod tests {
         h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
         crate::workspace::enter(&mut h.app, "drawing").unwrap();
         h.app.run("drawing.create", json!({})).unwrap();
-
-        h.app.drawing_workspace.placement_defaults.style = 1;
-        let mut placement = super::placement::Placement::new(&h.app).unwrap();
-        assert!(placement.choose_scale("1:5"));
-        placement.remember_into(&mut h.app.drawing_workspace.placement_defaults);
-        assert_eq!(h.app.drawing_workspace.placement_defaults.style, 1);
-        let remembered = {
-            let drawing = h.app.session.drawing("drawing.inspect").unwrap();
-            super::placement::Placement::new(&h.app).unwrap().request(&drawing).unwrap()
-        };
-        assert_eq!(remembered["scale"], json!("1:5"));
-        assert_eq!(remembered["visual_style"], json!("visible_hidden"));
-
         let made = h
             .app
             .run(
@@ -5150,14 +5137,27 @@ mod tests {
             drawing.resolve_view(base).unwrap().visual_style.value
         };
         assert_eq!(before, VisualStyle::Visible);
-        let mut pending = super::placement::Placement::from_parent(&h.app, base).unwrap();
-        pending.pending = true;
-        pending.apply_pending_to_parent(&mut h.app);
+
+        let mut p = super::placement::Placement::new(&h.app).unwrap();
+        p.set_style(1);
+        assert!(p.choose_scale("1:5"));
+        p.remember_into(&mut h.app.drawing_workspace.placement_defaults);
+        assert_eq!(h.app.drawing_workspace.placement_defaults.style, 1);
+        let remembered = {
+            let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+            super::placement::Placement::new(&h.app).unwrap().request(&drawing).unwrap()
+        };
+        assert_eq!(remembered["scale"], json!("1:5"));
+        assert_eq!(remembered["visual_style"], json!("visible_hidden"));
+
+        p.set_parent(Some(base));
+        p.pending = true;
+        p.apply_pending_to_parent(&mut h.app);
         let after = {
             let drawing = h.app.session.drawing("drawing.inspect").unwrap();
             drawing.resolve_view(base).unwrap().visual_style.value
         };
-        assert_eq!(after, VisualStyle::VisibleHidden);
+        assert_eq!(after, VisualStyle::VisibleHidden, "Finish flushes the edited fields to the parent");
     }
 
     #[test]
