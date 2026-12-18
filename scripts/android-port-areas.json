@@ -158,9 +158,17 @@
         "AGENTS.md",
         ".agents/skills/README.md",
         "crates/ui-kit/src/text_menu.rs",
-        "crates/ui-kit/Cargo.toml"
+        "crates/ui-kit/Cargo.toml",
+        "crates/script/Cargo.toml"
       ],
-      "tests": []
+      "tests": [],
+      "markers": [
+        {
+          "file": "crates/script/Cargo.toml",
+          "pattern": "SolidCraft Android port: QuickJS has no shipped bindings",
+          "count": 1
+        }
+      ]
     },
     {
       "name": "GPU tessellation",

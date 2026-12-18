@@ -61,6 +61,8 @@ Tested on an Android 16 tablet emulator (Pixel Tablet, arm64, Vulkan through Mol
   (`export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"` on macOS).
 - `ANDROID_HOME` pointing at the SDK (or `sdk.dir` in `apps/solidcraft-android/android/local.properties`)
   and `ANDROID_NDK_HOME` at the NDK.
+- libclang (LLVM 18 or newer: `libclang-18-dev` on Ubuntu), with `LIBCLANG_PATH` at its folder if it
+  isn't found: since 0.67 the script engine (QuickJS) has its Android bindings generated in the build.
 
 ### Build
 
