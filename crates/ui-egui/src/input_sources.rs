@@ -1243,7 +1243,7 @@ mod tests {
                 time += 0.02;
                 let pens = if by_pen { vec![pen(7, phase, at, buttons, true)] } else { vec![] };
                 let mut raw = egui::RawInput { time: Some(time), events: vec![event], ..Default::default() };
-                h.app.raw_input_hook_with_pointers(&ctx, &mut raw, frame(pens));
+                h.app.raw_input_hook_with_input(&ctx, &mut raw, frame(pens));
                 let mut out = ctx.run_ui(raw, |ui| clicked = ui.add_sized(ui.available_size(), egui::Button::new("tap")).clicked());
                 out.textures_delta.clear();
             }
@@ -1251,7 +1251,7 @@ mod tests {
             clicked
         };
         assert!(tap(&mut h, true), "a pen tap");
-        h.app.raw_input_hook_with_pointers(&ctx, &mut egui::RawInput::default(), PointerFrame::default());
+        h.app.raw_input_hook_with_input(&ctx, &mut egui::RawInput::default(), PointerFrame::default());
         assert_eq!(ctx.options(|o| o.input_options.max_click_dist), default, "the distance comes back after");
         assert!(!tap(&mut h, false), "a mouse click that slides as far");
     }

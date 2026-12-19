@@ -132,7 +132,7 @@ jobs:
       - name: Upload Tab S8 Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SolidCraft-0.67.1a-TabS8-arm64
+          name: SolidCraft-0.68.0a-TabS8-arm64
           path: apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk
           retention-days: 30
 
