@@ -184,6 +184,8 @@ jobs:
         run: cargo test --profile ci -p solidcraft-android --lib
 
       - name: Run Tab S8 solidcraft-ui-egui unit tests
+        # Also after a failure above: one run then reports every failing suite.
+        if: ${{ !cancelled() }}
         run: |
           cargo test --profile ci -p solidcraft-ui-egui --lib -- \
             pencil_mode_pen_proximity_rejects_palm_and_promotes_two_fingers \
@@ -196,6 +198,8 @@ jobs:
             device_heat
 
       - name: Run Tab S8 OpenGL ES shader tests
+        # Also after a failure above: one run then reports every failing suite.
+        if: ${{ !cancelled() }}
         run: |
           cargo test --profile ci -p solidcraft-viewport-gpu --lib -- \
             the_gl_vertex_shaders_index_a_copy_of_the_cloud_filters \

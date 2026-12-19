@@ -249,7 +249,8 @@ mod tests {
     #[test]
     fn the_thermometer_says_the_tier_and_what_it_limits() {
         let mut gov = ThermalGovernor { total_cores: 8, ..Default::default() };
-        let mut heat = DeviceHeat { battery_tenths: Some(301), ..Default::default() };
+        let mut heat = DeviceHeat::default();
+        heat.battery_tenths = Some(301);
         for (status, level, hz, threads) in [(0, HeatLevel::Normal, 120, 4), (2, HeatLevel::Warm, 60, 3), (4, HeatLevel::Hot, 48, 2)] {
             gov.set_status(status);
             gov.describe(&mut heat);
