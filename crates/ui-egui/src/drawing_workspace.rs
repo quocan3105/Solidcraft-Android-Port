@@ -3923,6 +3923,28 @@ mod tests {
         assert_eq!(edges(&h), Some(TangentEdges::Hide));
     }
 
+    /// Sheet Settings' line colour rows: the swatch and its Reset stay inside the row.
+    #[test]
+    fn the_settings_panels_line_colours_fit_their_rows() {
+        use serde_json::json;
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width": 1280, "height": 1600}));
+        h.app.run("solid.box", json!({"length": 60, "width": 35, "height": 12})).unwrap();
+        enter(&mut h.app, true).unwrap();
+        h.app.run("drawing.create", json!({})).unwrap();
+        h.app.preferences.drawing_visible_line_colour = Some([0x12, 0x34, 0x56]);
+        h.app.drawing_workspace.settings_open = true;
+        h.frames(4);
+        for (id, name) in [("visible", "ui.sheet_page.lines.visible"), ("text", "ui.sheet_page.lines.text")] {
+            let row = crate::scenario::rect_of(&format!("dialog:control:{}", solidcraft_ui_text::tr_by_id(name))).unwrap();
+            for part in ["", ":reset"] {
+                let rect = crate::scenario::rect_of(&format!("prefs:drawing_line_colour:{id}{part}")).unwrap();
+                assert!(row.expand(0.5).contains_rect(rect), "{id}{part}: {rect:?} in {row:?}");
+            }
+        }
+    }
+
     /// A template asked for as .json, or under a .scdwg drawing name, goes beside it as .scdwgt, and
     /// the status line says so.
     #[test]

@@ -1334,7 +1334,7 @@ pub(super) fn sheet_settings(app: &mut SolveApp, ui: &mut egui::Ui) {
 
             next_sheet_section(ui, "ui.drawing_panel.screen");
             ui_kit::row(ui, tr!("ui.sheet_page.colour"), |ui| crate::drawing_sheet_page::colour_choice(app, ui));
-            crate::drawing_sheet_page::line_colour_rows(app, ui);
+            crate::drawing_sheet_page::narrow_line_colour_rows(app, ui);
         });
         ui.add_space(t.space_8);
         ui.separator();

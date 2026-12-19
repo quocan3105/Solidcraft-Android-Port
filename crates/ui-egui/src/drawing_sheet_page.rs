@@ -1362,6 +1362,16 @@ pub(crate) fn colour_choice(app: &mut SolveApp, ui: &mut egui::Ui) {
 /// Preferences' line colour rows, under Sheet colour: one per kind of line, in the colour it is drawn
 /// in now (yours, else the theme's on this sheet, else on white), with a Reset back to the theme's.
 pub(crate) fn line_colour_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
+    colour_rows(app, ui, false);
+}
+
+/// The same rows in Sheet Settings' narrow panel: Reset is an icon, which leaves its place to the names.
+pub(crate) fn narrow_line_colour_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let t = Tokens::get();
+    ui_kit::settings_form(ui, t.form_label_width + t.space_24 * 3.0, |ui| colour_rows(app, ui, true));
+}
+
+fn colour_rows(app: &mut SolveApp, ui: &mut egui::Ui, narrow: bool) {
     let t = Tokens::get();
     let dark = solidcraft_theme::is_dark();
     let colour = SheetColour::parse(&app.preferences.drawing_sheet_colour).filter(|c| c.lines(&t, dark).is_some()).unwrap_or(SheetColour::White);
@@ -1378,6 +1388,8 @@ pub(crate) fn line_colour_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
     let help = solidcraft_ui_text::tr_by_id("ui.sheet_page.lines.help");
     for ((id, label, chosen), now) in rows.into_iter().zip(now) {
         ui_kit::settings_row_help(ui, solidcraft_ui_text::tr_by_id(label), help, |ui| {
+            // As tall as the row: a lower line is centred in it and then grows past its bottom edge.
+            ui.spacing_mut().interact_size.y = t.control_height;
             ui.horizontal(|ui| {
                 let mut rgb = [now.r(), now.g(), now.b()];
                 let response = ui_kit::color_field(ui, &mut rgb);
@@ -1385,7 +1397,12 @@ pub(crate) fn line_colour_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
                 if response.changed() {
                     *chosen = Some(rgb);
                 }
-                let reset = ui_kit::button(ui, solidcraft_ui_text::tr_by_id("ui.sheet_page.lines.reset"), ui_kit::Button::Enabled(chosen.is_some()));
+                let label = solidcraft_ui_text::tr_by_id("ui.sheet_page.lines.reset");
+                let reset = if narrow {
+                    ui.add_enabled_ui(chosen.is_some(), |ui| ui_kit::icon_action(ui, label, "undo", chosen.is_some(), false)).inner
+                } else {
+                    ui_kit::button(ui, label, ui_kit::Button::Enabled(chosen.is_some()))
+                };
                 crate::scenario::publish_target(&format!("prefs:drawing_line_colour:{id}:reset"), reset.rect);
                 if reset.clicked() {
                     *chosen = None;

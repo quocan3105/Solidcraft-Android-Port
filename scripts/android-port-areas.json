@@ -249,7 +249,7 @@
         "crates/ui-egui/src/prefs/fields/design.rs"
       ],
       "tests": [
-        "solidcraft-ui-egui --lib sheet_settings_draft_flushes_on_close_panel base_view_finish_remembers_defaults_and_flushes_parent android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks title_block_form_fills_the_cells_in_one_undo_step the_tcvn_standard_choice_sets_both_templates visible_lines_take_your_colour each_choice_names_its_sheets_and_format an_offset_section_steps_square_and_is_finished_in_the_panel",
+        "solidcraft-ui-egui --lib sheet_settings_draft_flushes_on_close_panel base_view_finish_remembers_defaults_and_flushes_parent android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks title_block_form_fills_the_cells_in_one_undo_step the_tcvn_standard_choice_sets_both_templates visible_lines_take_your_colour the_settings_panels_line_colours_fit_their_rows each_choice_names_its_sheets_and_format an_offset_section_steps_square_and_is_finished_in_the_panel",
         "solidcraft-doc --lib drawing::template drafting_profile",
         "solidcraft-io --lib visible_lines_take_a_chosen_colour",
         "solidcraft-engine --lib a_drawing_starts_from_a_template a_sheet_takes_tcvns_filing_margin_and_title_block every_built_in_word_fits_its_cell"
