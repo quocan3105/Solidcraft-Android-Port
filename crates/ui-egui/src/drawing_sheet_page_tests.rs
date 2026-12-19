@@ -4936,6 +4936,37 @@ fn your_line_colour_comes_before_the_themes_and_ours() {
     assert_eq!(line_colours(&prefs, &themed, SheetColour::Blueprint, false), None, "one ink");
 }
 
+/// A view's visible lines are the sheet's ink until you choose their colour; chosen, they take it on
+/// the white and dark sheets and nothing else does, and a one-ink sheet keeps its ink.
+#[test]
+fn visible_lines_take_your_colour() {
+    let mine = Color32::from_rgb(0x12, 0x34, 0x56);
+    let mut prefs = crate::prefs::Prefs::default();
+    for (t, colour, dark) in [(Tokens::light(), SheetColour::White, false), (Tokens::dark(), SheetColour::Auto, true)] {
+        assert_eq!(visible_colour(&prefs, &t, colour, dark), colour.paper(&t, dark).1, "{colour:?}: its ink");
+    }
+    prefs.drawing_visible_line_colour = Some([0x12, 0x34, 0x56]);
+    for (t, colour, dark) in [(Tokens::light(), SheetColour::White, false), (Tokens::dark(), SheetColour::Auto, true)] {
+        assert_eq!(visible_colour(&prefs, &t, colour, dark), mine, "{colour:?}");
+        assert_eq!(line_colours(&prefs, &t, colour, dark), line_colours(&crate::prefs::Prefs::default(), &t, colour, dark), "only they");
+    }
+    for one in [SheetColour::WhiteOneInk, SheetColour::Blueprint, SheetColour::PrussianBlue] {
+        assert_eq!(visible_colour(&prefs, &Tokens::light(), one, false), one.paper(&Tokens::light(), false).1, "{one:?}: one ink");
+    }
+
+    let items = vec![Item::Stroke {
+        path: vec![Seg2::Line { a: Vec2::new(10.0, 50.0), b: Vec2::new(90.0, 50.0) }],
+        closed: false,
+        width_mm: 0.5,
+        pattern: None,
+    }];
+    let groups = vec![Group { object: 1, kind: ObjectKind::View, items }];
+    let marks = Marks::of(&Scene { size_mm: Vec2::new(100.0, 100.0), groups, fonts: Vec::new(), clips: Vec::new() }, 1, 0.01);
+    let palette = Palette { kinds: [Color32::BLACK; 5], visible: mine };
+    assert!(marks.groups[0].inked(palette).all(|(_, colour)| colour == mine));
+    assert!(marks.groups[0].inked([Color32::RED; 5].into()).all(|(_, colour)| colour == Color32::RED), "lit in the accent");
+}
+
 /// Every colour a path or mesh in `shapes` is painted in, in paint order.
 fn painted_colours(shapes: &[egui::epaint::ClippedShape]) -> Vec<Color32> {
     fn walk(shape: &egui::Shape, out: &mut Vec<Color32>) {

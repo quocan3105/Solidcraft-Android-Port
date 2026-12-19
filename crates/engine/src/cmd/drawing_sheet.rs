@@ -41,7 +41,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<SheetsResult>)
         .params(
             "after?: a sheet (id or name; default the last); name?; size?: {standard: a3} or {custom: {sides_mm: [w, h]}}; \
-             orientation?: landscape|portrait; title_block?: a definition, \"built-in\" or null; dpi?: 25..2400; scale?: \"paper:model\" its views follow, or null for none; line_group?: 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2, or null for the drawing's; terminator?: how its dimension lines and leaders end, filled_arrow, closed_arrow, open_arrow, oblique, dot, open_circle or none, or null for filled_arrow (each defaulting to the sheet it follows); documents?: {source: id, \
+             orientation?: landscape|portrait; title_block?: a definition, \"built-in\", \"tcvn\" or null; filing_margin?: true for a 20 mm margin on the left (ISO 5457, TCVN 7285); dpi?: 25..2400; scale?: \"paper:model\" its views follow, or null for none; line_group?: 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2, or null for the drawing's; terminator?: how its dimension lines and leaders end, filled_arrow, closed_arrow, open_arrow, oblique, dot, open_circle or none, or null for filled_arrow (each defaulting to the sheet it follows); documents?: {source: id, \
              component: id (0 the design)}; excluded?: {count?, print?}; title_block_overrides?: {cell: text} (none of these unless given) → sheet: the new sheet's id, sheets. \
              One undo step.",
         ),
@@ -52,8 +52,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&SET)
         .output(output_schema_for::<SheetsResult>)
         .params(
-            "sheet: id or name; name?, size?, orientation?, title_block?: a definition, \"built-in\" or \"compact\" (the built-in block's older 49 mm form, without scale, type, status, language, revision, units and department; its general tolerances empty) or null \
-             (a new block keeps the overrides of the text cells it still has), dpi?, scale?: \"paper:model\" such as \"1:2\", which its views with no scale of their own draw at, or null for none \
+            "sheet: id or name; name?, size?, orientation?, title_block?: a definition, \"built-in\", \"tcvn\" (the same labelled in Vietnamese) or \"compact\" (the built-in block's older 49 mm form, without scale, type, status, language, revision, units and department; its general tolerances empty) or null \
+             (a new block keeps the overrides of the text cells it still has), filing_margin?: whether the drawing border leaves 20 mm on the left to file it by (ISO 5457, TCVN 7285), dpi?, scale?: \"paper:model\" such as \"1:2\", which its views with no scale of their own draw at, or null for none \
              (each view then keeps the scale it had as its own), line_group?: the ISO 128 line group its views are drawn in \
              (0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2), or null for the drawing's; terminator?: how its dimension lines, leaders and \
              balloons' leaders end, filled_arrow, closed_arrow, open_arrow, oblique, dot, open_circle or none, or null for filled_arrow, what every drawing had before; \
@@ -154,6 +154,7 @@ fn apply(cmd: &str, sheet: &mut Sheet, p: &Value) -> Result<Vec<String>> {
         Some(Value::Null) => sheet.set_title_block(None),
         Some(Value::String(name)) if name == "built-in" => sheet.set_title_block(Some(title_block::default_block())),
         Some(Value::String(name)) if name == "compact" => sheet.set_title_block(Some(title_block::compact_block())),
+        Some(Value::String(name)) if name == "tcvn" => sheet.set_title_block(Some(title_block::tcvn_block())),
         Some(block) => {
             let block = serde_json::from_value::<TitleBlock>(block.clone()).map_err(|e| bad(cmd, format!("`title_block`: {e}")))?;
             sheet.set_title_block(Some(block))
@@ -172,6 +173,15 @@ fn apply(cmd: &str, sheet: &mut Sheet, p: &Value) -> Result<Vec<String>> {
             }
         }
         Some(_) => return Err(bad(cmd, "`title_block_overrides` is {cell: text or null} or null")),
+    }
+    // SolidCraft Android port: the filing margin TCVN 7285 (ISO 5457) puts on the left
+    if let Some(on) = p.get("filing_margin") {
+        let on = on.as_bool().ok_or_else(|| bad(cmd, "`filing_margin` is true or false"))?;
+        match &mut sheet.border {
+            Some(border) => border.filing_margin = on,
+            None if on => return Err(bad(cmd, "the sheet has no drawing border to leave a filing margin")),
+            None => {}
+        }
     }
     if p.get("dpi").is_some() {
         sheet.dpi = num(p, "dpi").ok_or_else(|| bad(cmd, "`dpi` must be a number"))?;
@@ -257,10 +267,10 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, room, lost) = s.edit_drawing(cmd, |d| {
         let at = sheet_at(cmd, d, p, "sheet")?;
         let sheet = Arc::make_mut(d.sheets.get_mut(at).ok_or_else(|| bad(cmd, "no such sheet"))?);
-        let was = (sheet.sheet, sheet.title_block.clone());
+        let was = (sheet.sheet, sheet.title_block.clone(), sheet.border.clone());
         let was_scale = sheet.scale;
         let lost = apply(cmd, sheet, p)?;
-        let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone()) != was, lost);
+        let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone(), sheet.border.clone()) != was, lost);
         if let (Some(scale), None) = (was_scale, sheet.scale) {
             d.keep_scale(changed.0, scale);
         }

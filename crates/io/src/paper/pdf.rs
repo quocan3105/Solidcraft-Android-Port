@@ -481,7 +481,7 @@ fn content_with_limit_and_layers<'a>(groups: impl IntoIterator<Item = &'a GridGr
 fn page_content<'a>(
     groups: impl IntoIterator<Item = &'a GridGroup>,
     layers: Option<&[Layer]>,
-    lines: Option<[[u8; 3]; 4]>,
+    lines: Option<[[u8; 3]; 5]>,
     pictures: Option<(&dyn Pictures, f64)>,
     runs: Option<&BTreeMap<(usize, usize), RunText>>,
     refs: &mut Refs,

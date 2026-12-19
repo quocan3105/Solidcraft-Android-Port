@@ -33,8 +33,8 @@ fn note(d: &Drawing) -> Option<&str> {
 #[test]
 fn every_built_in_is_a_template_on_its_paper() {
     let mut seen = BTreeSet::new();
-    assert_eq!(BUILT_INS.len(), 10);
-    for &name in BUILT_INS {
+    assert_eq!(BUILT_INS.len(), 20);
+    for &name in BUILT_INS.iter().filter(|name| !is_tcvn(name)) {
         let d = made(name);
         check(&d).unwrap();
         assert_eq!(d.sheets.len(), 1, "{name}");
@@ -55,6 +55,48 @@ fn every_built_in_is_a_template_on_its_paper() {
     }
     for name in ["iso-a5-part", "iso-a3-parts", "iso-a3-assembly-x", "iso-A3-part", "iso-a3-", "a3-part", "iso-", ""] {
         assert!(built_in(name).is_none() && title(name).is_none() && assembly(name).is_none(), "{name}");
+    }
+}
+
+/// Each TCVN built-in is the ISO one of its size and kind laid out as TCVN does: A4 upright and the
+/// larger sizes flat, the 20 mm filing margin on the left, the first angle, the Vietnamese title block
+/// and a decimal comma. Its block fits its border, A4's to the millimetre.
+#[test]
+fn a_tcvn_built_in_is_laid_out_as_tcvn_does() {
+    for &name in BUILT_INS.iter().filter(|name| is_tcvn(name)) {
+        let d = made(name);
+        check(&d).unwrap();
+        let iso = counterpart(name, false).unwrap();
+        assert_eq!(counterpart(iso, true), Some(name));
+        assert_eq!(counterpart(name, true), Some(name), "{name}: its own");
+        assert_eq!((assembly(name), title(name)), (assembly(iso), title(iso).map(|t| t.replace("ISO", "TCVN"))), "{name}");
+        let sheet = &d.sheets[0];
+        let upright = name.starts_with("tcvn-a4-");
+        assert_eq!(sheet.sheet.orientation, if upright { Orientation::Portrait } else { Orientation::Landscape }, "{name}");
+        let border = sheet.border.as_ref().unwrap().layout(&sheet.sheet).unwrap().drawing_border;
+        let size = sheet.sheet.size_mm().unwrap();
+        assert_eq!([border.min.x, border.min.y, size.x - border.max.x, size.y - border.max.y], [20.0, 10.0, 10.0, 10.0], "{name}");
+        assert_eq!(sheet.title_block, Some(title_block::tcvn_block()), "{name}");
+        assert!(sheet.title_block_layout().unwrap().is_some(), "{name}: the block fits its border");
+        assert_eq!((d.projection, d.language.as_str(), d.drafting_profile().id.as_str()), (Projection::First, "vi", "tcvn_7583_1"), "{name}");
+        assert_eq!(d.to_json().unwrap(), made(name).to_json().unwrap(), "{name}: the same bytes");
+        assert_eq!(Drawing::from_json(&d.to_json().unwrap()).unwrap(), d, "{name}: reads back as saved");
+    }
+    assert_eq!(BUILT_INS.iter().filter(|name| is_tcvn(name)).count(), 10);
+    for name in ["tcvn-a3", "tcvn-a5-part", "tcvn-", "/a/b.scdwgt"] {
+        assert!(built_in(name).is_none() && !is_tcvn(name) && counterpart(name, true).is_none(), "{name}");
+    }
+}
+
+/// The TCVN block is the built-in one with every label in Vietnamese: the same cells by name and place.
+#[test]
+fn the_tcvn_block_only_changes_the_labels() {
+    let (iso, tcvn) = (title_block::default_block(), title_block::tcvn_block());
+    tcvn.validate().unwrap();
+    assert_eq!(iso.cells.len(), tcvn.cells.len());
+    for (a, b) in iso.cells.iter().zip(&tcvn.cells) {
+        assert_eq!((&a.name, a.rect_mm, &a.kind), (&b.name, b.rect_mm, &b.kind));
+        assert_ne!(a.label.as_ref().unwrap().text, b.label.as_ref().unwrap().text, "{}: in Vietnamese", a.name);
     }
 }
 

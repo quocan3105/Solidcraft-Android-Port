@@ -48,8 +48,11 @@ impl PaperColour {
 /// ask [`line_role`], so a kind of line is the same colour wherever it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineRole {
-    /// Visible edges, hatching, borders, the title block, tables, sketches: the sheet's ink.
+    /// Borders, the title block, tables, sketches: the sheet's ink.
     Ink,
+    /// A view's continuous lines: visible outlines, edges and hatching. In the ink unless a person
+    /// chose a colour for them.
+    Visible,
     Hidden,
     Centre,
     /// Dimension, extension and leader lines, arrowheads and a balloon's circle.
@@ -59,11 +62,12 @@ pub enum LineRole {
 }
 
 impl LineRole {
-    /// Its colour: `ink`, or one of `lines` (hidden, centre, line, text: [`SheetLines::all`]'s order).
-    pub fn colour<T: Copy>(self, ink: T, lines: [T; 4]) -> T {
-        let [hidden, centre, line, text] = lines;
+    /// Its colour: `ink`, or one of `lines` (hidden, centre, line, text: [`SheetLines::all`]'s order, then visible).
+    pub fn colour<T: Copy>(self, ink: T, lines: [T; 5]) -> T {
+        let [hidden, centre, line, text, visible] = lines;
         match self {
             LineRole::Ink => ink,
+            LineRole::Visible => visible,
             LineRole::Hidden => hidden,
             LineRole::Centre => centre,
             LineRole::Line => line,
@@ -117,7 +121,8 @@ pub fn line_role(kind: ObjectKind, shape: Shape) -> LineRole {
         // pattern's bend lines); the rest is what the view shows.
         ObjectKind::View => match shape {
             Shape::Stroke { dashes: Some(lengths) } => dashed_role(lengths),
-            Shape::Stroke { dashes: None } | Shape::Fill | Shape::Text | Shape::Picture => LineRole::Ink,
+            Shape::Stroke { dashes: None } => LineRole::Visible,
+            Shape::Fill | Shape::Text | Shape::Picture => LineRole::Ink,
         },
         // Annotation: its lines, leaders and arrowheads, and its words. A feature control frame and
         // a datum feature symbol are annotations too, painted with the dimensions
@@ -170,10 +175,14 @@ impl Default for Lines {
 }
 
 impl Lines {
-    /// The colours a writer draws each kind of line in on white paper, or `None` for one ink.
-    fn on_white(self) -> Option<[[u8; 3]; 4]> {
+    /// The colours a writer draws each kind of line in on white paper, in [`LineRole::colour`]'s
+    /// order, or `None` for one ink. White paper's ink is black, so visible lines are black unless chosen.
+    fn on_white(self) -> Option<[[u8; 3]; 5]> {
         match self {
-            Lines::Kinds(set) => Some(set.all()),
+            Lines::Kinds(set) => {
+                let [hidden, centre, line, text] = set.all();
+                Some([hidden, centre, line, text, set.visible.unwrap_or([0, 0, 0])])
+            }
             Lines::Black => None,
         }
     }

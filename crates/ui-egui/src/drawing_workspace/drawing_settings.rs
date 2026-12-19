@@ -1,10 +1,11 @@
-//! The Drawing Settings window (#19048): the open drawing's projection, line group, font, language
-//! and updates. Each row runs `drawing.set` with its one key as soon as it is picked, so each change
-//! is one drawing undo step. The window reads the drawing every frame, so an undo or redo shows at
+//! The Drawing Settings window (#19048): the open drawing's drafting standard, projection, line
+//! group, font, language and updates. Each row runs `drawing.set` with its one key as soon as it is
+//! picked, so each change is one drawing undo step. The window reads the drawing every frame, so an undo or redo shows at
 //! once. File › Drawing Settings…, the Browser's drawing row and `ui.start` of `drawing.set` open it;
 //! `engine.execute` of `drawing.set` never does.
 
 use serde_json::{Value, json};
+use solidcraft_engine::doc::drafting_profile::DraftingProfile;
 use solidcraft_engine::doc::drawing::{Drawing, Updates};
 use solidcraft_engine::geom::{cell::Projection, paper::line::LineGroup};
 
@@ -143,6 +144,20 @@ fn apply(app: &mut SolveApp, settings: &mut Settings, key: &str, value: Value) {
 /// The window's rows, and the change one of them asks for: the key and value `drawing.set` takes.
 fn rows(ui: &mut egui::Ui, drawing: &Drawing, font_filter: &mut String, note: Option<&str>) -> Option<(&'static str, Value)> {
     let mut change = None;
+    // SolidCraft Android port: the standard its dimensions are written to
+    let label = tr!("ui.drawing_settings.standard");
+    let library = DraftingProfile::library();
+    let saved = drawing.drafting_profile();
+    let shown = |profile: &DraftingProfile| if profile.edition.is_empty() { profile.name.clone() } else { profile.edition.clone() };
+    let selected = library.iter().position(|profile| profile == saved);
+    let options = || library.iter().map(|profile| (profile.id.clone(), shown(profile))).collect::<Vec<_>>();
+    if let Some(index) = pick(ui, label, "drawing_settings_standard", &shown(saved), options, selected)
+        && let Some(profile) = library.get(index)
+    {
+        change = Some(("profile", json!(profile.id)));
+    }
+    help(ui, label, "ui.drawing_settings.standard_help");
+
     let projections = [(Projection::First, "ui.first_angle", "first"), (Projection::Third, "ui.third_angle", "third")];
     if let Some(projection) = segments(ui, tr!("ui.drawing_settings.projection"), "projection", drawing.projection, &projections) {
         change = Some(("projection", json!(projection)));

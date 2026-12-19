@@ -6,11 +6,13 @@
 //! section there, lined up with its parent (`drawing.view.section` with `line_mm`, one undo step).
 //! With Half chosen in the panel, the second click is where the line turns and the third where it
 //! ends, held square to its first part; a half line turns away from its arrows, so the turn gives
-//! them. Esc, like every tool's, puts the tool away; nothing is made until the last click.
+//! them. With Offset, each more click turns the line square, a step across then a leg along, until
+//! Finish Line in the panel; a last click on one side then places it, as it does a full one. Esc,
+//! like every tool's, puts the tool away; nothing is made until the last click.
 
 use egui::Stroke;
 use serde_json::json;
-use solidcraft_engine::doc::drawing::cutting_line::{ArrowSide, CuttingLine, SectionKind};
+use solidcraft_engine::doc::drawing::cutting_line::{ArrowSide, CuttingLine, MAX_POINTS, SectionKind};
 use solidcraft_engine::doc::ids;
 use solidcraft_engine::drawing_scene::SheetObject;
 use solidcraft_engine::geom::cell::Projection;
@@ -31,6 +33,35 @@ const LEAST_MM: f64 = 0.5;
 /// The arrows' length on paper, in mm.
 const ARROW_MM: f64 = 6.0;
 
+// SolidCraft Android port: offset sections beside full and half ones
+/// The line's shape, chosen in the panel, in its order there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Shape {
+    #[default]
+    Full,
+    /// The second click is the line's turn and the third its end.
+    Half,
+    /// Legs one way joined by square steps.
+    Offset,
+}
+
+impl Shape {
+    const ALL: [(Shape, &'static str); 3] =
+        [(Shape::Full, "ui.drawing_section.full"), (Shape::Half, "ui.drawing_section.half"), (Shape::Offset, "ui.drawing_section.offset")];
+
+    /// The shape as the cutting line has it, and as `line_mm` names it.
+    fn kind(self) -> (SectionKind, &'static str) {
+        match self {
+            Shape::Full => (SectionKind::Full, "full"),
+            Shape::Half => (SectionKind::Half, "half"),
+            Shape::Offset => (SectionKind::Offset, "offset"),
+        }
+    }
+}
+
+/// The points an offset line has after its second.
+type More = [Option<Vec2>; MAX_POINTS - 2];
+
 /// What the tool has so far, kept while it is in hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Draft {
@@ -43,8 +74,41 @@ pub(crate) struct Draft {
     /// The view chosen before the tool started, from its right-click menu: the first click starts
     /// that view's line wherever it is.
     pub(crate) parent: Option<u64>,
-    /// Half chosen in the panel: the second click is the line's turn and the third its end.
-    pub(crate) half: bool,
+    pub(crate) shape: Shape,
+    /// An offset line's points after `end`, in order.
+    pub(super) more: More,
+    /// Finish Line pressed: an offset line has its points, and the next click says its side.
+    pub(super) finished: bool,
+}
+
+impl Draft {
+    /// The points fixed so far, in order.
+    fn points(&self) -> Vec<Vec2> {
+        self.start.map(|(_, a)| a).into_iter().chain(self.end).chain(self.more.iter().copied().flatten()).collect()
+    }
+
+    /// Whether a click still turns an offset line.
+    fn turns(&self) -> bool {
+        self.shape == Shape::Offset && !self.finished
+    }
+
+    /// Whether Finish Line can end the offset line: it is one the drawing takes, its last leg drawn.
+    fn can_finish(&self) -> bool {
+        self.turns() && CuttingLine::new(SectionKind::Offset, self.points(), ArrowSide::Left).is_ok()
+    }
+}
+
+/// The point an offset line gets for the pointer at `point`, after the `fixed` ones: square to its last
+/// part. None for a point it can't have: a leg back the other way, one too many, or no length.
+fn next_point(fixed: &[Vec2], point: Vec2) -> Option<Vec2> {
+    let &[.., before, last] = fixed else { return None };
+    let next = square_end(before, last, point);
+    let with: Vec<Vec2> = fixed.iter().copied().chain([next]).collect();
+    // The line is whole after a leg, an even number of points: its own rule says whether that holds.
+    // A step only has to be square, which it is made to be.
+    let step = !with.len().is_multiple_of(2);
+    let holds = with.len() <= MAX_POINTS && (step || CuttingLine::new(SectionKind::Offset, with, ArrowSide::Left).is_ok());
+    (holds && last.dist(next) >= LEAST_MM).then_some(next)
 }
 
 fn tr(id: &'static str) -> &'static str {
@@ -133,7 +197,7 @@ fn preview(painter: &egui::Painter, at: OnScreen, kind: SectionKind, points: &[V
 pub(crate) fn follow_sheet(app: &mut SolveApp, sheet: u64) {
     let draft = app.drawing_workspace.section.unwrap_or_default();
     if draft.sheet != Some(sheet) {
-        app.drawing_workspace.section = Some(Draft { sheet: Some(sheet), half: draft.half, ..Draft::default() });
+        app.drawing_workspace.section = Some(Draft { sheet: Some(sheet), shape: draft.shape, ..Draft::default() });
     }
 }
 
@@ -157,19 +221,31 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
                 draft.end = Some(b);
             }
         }
+        (Some(_), Some(_)) if draft.turns() => {
+            let mut points = draft.points();
+            let next = next_point(&points, point);
+            points.extend(next);
+            preview(painter, at, draft.shape.kind().0, &points, None);
+            if clicked
+                && next.is_some()
+                && let Some(free) = draft.more.iter_mut().find(|more| more.is_none())
+            {
+                *free = next;
+            }
+        }
         (Some((parent, a)), Some(b)) => {
-            let (kind, points, arrows) = if draft.half {
+            let (kind, kind_name) = draft.shape.kind();
+            let (points, arrows) = if draft.shape == Shape::Half {
                 let c = square_end(a, b, point);
-                (SectionKind::Half, vec![a, b, c], arrows_from_turn(a, b, c))
+                (vec![a, b, c], arrows_from_turn(a, b, c))
             } else {
                 let projection = app.session.drawing("drawing.inspect").map_or(Projection::Third, |d| d.projection);
-                (SectionKind::Full, vec![a, b], arrows_for(a, b, point, projection))
+                (draft.points(), arrows_for(a, b, point, projection))
             };
             // A half line's last part of no length isn't ended, as its first part isn't.
             let long_enough = points.windows(2).all(|pair| pair[0].dist(pair[1]) >= LEAST_MM);
             preview(painter, at, kind, &points, long_enough.then_some(arrows));
             if clicked && long_enough {
-                let kind_name = if draft.half { "half" } else { "full" };
                 match app.run("drawing.view.section", params(parent, kind_name, &points, arrows)) {
                     Ok(_) => {
                         app.drawing_workspace.section = None;
@@ -180,7 +256,7 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
                     // only be refused again. The status names the tool, as the command's own does.
                     Err(error) => {
                         app.set_status(crate::friendly_error("drawing.view.section", &error), true);
-                        draft = Draft { sheet: draft.sheet, parent: draft.parent, half: draft.half, ..Draft::default() };
+                        draft = Draft { sheet: draft.sheet, parent: draft.parent, shape: draft.shape, ..Draft::default() };
                     }
                 }
             }
@@ -193,18 +269,30 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
 pub(super) fn panel(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     let mut draft = app.drawing_workspace.section.unwrap_or_default();
     let cancel = super::inset(ui, |ui| {
-        let mut kind = usize::from(draft.half);
-        let labels = [tr!("ui.drawing_section.full"), tr!("ui.drawing_section.half")];
+        let was = Shape::ALL.iter().position(|(shape, _)| *shape == draft.shape).unwrap_or_default();
+        let mut kind = was;
+        let labels = Shape::ALL.map(|(_, label)| tr(label));
         ui_kit::choice_row(ui, tr!("ui.drawing_section.kind"), "drawing:section:kind", &mut kind, &labels);
-        draft.half = kind == 1;
-        let step = match (draft.start, draft.end, draft.half) {
+        if kind != was
+            && let Some((shape, _)) = Shape::ALL.get(kind)
+        {
+            // Another shape takes the first part as drawn, and turns from there.
+            draft = Draft { shape: *shape, more: More::default(), finished: false, ..draft };
+        }
+        let step = match (draft.start, draft.end, draft.shape) {
             (None, _, _) => "ui.drawing_section.step_start",
-            (Some(_), None, false) => "ui.drawing_section.step_end",
-            (Some(_), None, true) => "ui.drawing_section.step_turn",
-            (Some(_), Some(_), false) => "ui.drawing_section.step_side",
-            (Some(_), Some(_), true) => "ui.drawing_section.step_half_end",
+            (Some(_), None, Shape::Full) => "ui.drawing_section.step_end",
+            (Some(_), None, Shape::Half | Shape::Offset) => "ui.drawing_section.step_turn",
+            (Some(_), Some(_), Shape::Half) => "ui.drawing_section.step_half_end",
+            (Some(_), Some(_), Shape::Offset) if draft.turns() => "ui.drawing_section.step_offset",
+            (Some(_), Some(_), _) => "ui.drawing_section.step_side",
         };
         ui_kit::text(ui, tr(step), ui_kit::Text::Note(step));
+        if draft.turns() && draft.end.is_some() {
+            let finish = ui_kit::button(ui, tr!("ui.drawing_section.finish_line"), ui_kit::Button::Enabled(draft.can_finish()));
+            crate::scenario::publish_target("drawing:section:finish_line", finish.rect);
+            draft.finished = finish.clicked();
+        }
         ui.separator();
         ui_kit::button(ui, tr!("ui.cancel"), ui_kit::Button::Normal).clicked()
     });
@@ -328,10 +416,10 @@ mod tests {
         let (mut h, sheet, front, objects) = front_view();
         assert!(crate::drawing_workspace::start_section(&mut h.app, front));
         follow_sheet(&mut h.app, sheet);
-        h.app.drawing_workspace.section = h.app.drawing_workspace.section.map(|d| Draft { half: true, ..d });
+        h.app.drawing_workspace.section = h.app.drawing_workspace.section.map(|d| Draft { shape: Shape::Half, ..d });
         follow_sheet(&mut h.app, sheet + 1);
         follow_sheet(&mut h.app, sheet);
-        assert!(h.app.drawing_workspace.section.is_some_and(|d| d.half), "kept when the tool starts again");
+        assert!(h.app.drawing_workspace.section.is_some_and(|d| d.shape == Shape::Half), "kept when the tool starts again");
         let painter = egui::Painter::new(egui::Context::default(), egui::LayerId::background(), egui::Rect::EVERYTHING);
         let at = OnScreen::for_test();
         let undo = h.app.session.undo.len();
@@ -354,6 +442,54 @@ mod tests {
         assert!((b - a).dot(c - b).abs() < 1e-9, "square at the corner: {line:?}");
         assert_eq!(h.app.session.undo.len(), undo + 1, "in one undo step");
         assert!(d.view_centre(*id).unwrap().y > 150.0, "above the front view");
+    }
+
+    /// The one section of `front` in the open drawing: its cutting line.
+    fn the_section(h: &Harness, front: u64) -> CuttingLine {
+        let d = h.app.session.drawing("drawing.inspect").unwrap().clone();
+        let lines: Vec<CuttingLine> = d
+            .views
+            .iter()
+            .filter_map(|v| match &v.kind {
+                ViewKind::Section { parent, line } if *parent == front => Some(line.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "one section of the front view");
+        lines[0].clone()
+    }
+
+    /// With Offset chosen, the line turns square at each more click, a step then a leg; it can be
+    /// finished only after a leg, never with one back the other way, and a click on one side then
+    /// makes the stepped section in one undo step.
+    #[test]
+    fn an_offset_section_steps_square_and_is_finished_in_the_panel() {
+        let (mut h, sheet, front, objects) = front_view();
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        follow_sheet(&mut h.app, sheet);
+        h.app.drawing_workspace.section = h.app.drawing_workspace.section.map(|d| Draft { shape: Shape::Offset, ..d });
+        let painter = egui::Painter::new(egui::Context::default(), egui::LayerId::background(), egui::Rect::EVERYTHING);
+        let at = OnScreen::for_test();
+        let undo = h.app.session.undo.len();
+        let click = |h: &mut Harness, x: f64, y: f64| on_sheet(&mut h.app, &painter, at, &objects, sheet, Vec2::new(x, y), true);
+        let count = |h: &Harness| h.app.drawing_workspace.section.unwrap_or_default().points().len();
+        click(&mut h, 110.0, 148.0);
+        click(&mut h, 150.0, 148.0);
+        assert!(!h.app.drawing_workspace.section.unwrap_or_default().can_finish(), "one leg is no offset line");
+        // The step goes to the pointer's height, straight up from the turn.
+        click(&mut h, 157.0, 152.0);
+        let turned = h.app.drawing_workspace.section.unwrap_or_default();
+        assert!(turned.points()[2].dist(Vec2::new(150.0, 152.0)) < 1e-9 && !turned.can_finish(), "{turned:?}");
+        click(&mut h, 120.0, 152.0);
+        assert_eq!(count(&h), 3, "a leg never runs back");
+        click(&mut h, 190.0, 160.0);
+        assert!(h.app.drawing_workspace.section.unwrap_or_default().can_finish());
+        h.app.drawing_workspace.section = h.app.drawing_workspace.section.map(|d| Draft { finished: true, ..d });
+        click(&mut h, 150.0, 200.0);
+        let line = the_section(&h, front);
+        assert_eq!((line.kind(), line.points().len(), line.arrows()), (SectionKind::Offset, 4, ArrowSide::Right));
+        assert_eq!(h.app.session.undo.len(), undo + 1, "in one undo step");
+        assert!(h.app.drawing_workspace.options.is_none(), "the tool is put away");
     }
 
     /// The line starts only on or near a view; a second click on the first point ends nothing; and

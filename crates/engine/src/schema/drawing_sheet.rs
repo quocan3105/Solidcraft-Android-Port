@@ -42,11 +42,11 @@ fn orientation<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Err
     }
 }
 
-/// A title block's definition, as `TitleBlock` reads it, `"built-in"` for the built-in block, `"compact"` for its 49 mm form without the ISO 7200 row, or
-/// `null` for none.
+/// A title block's definition, as `TitleBlock` reads it, `"built-in"` for the built-in block, `"compact"` for its 49 mm form without the ISO 7200 row,
+/// `"tcvn"` for the built-in one labelled in Vietnamese, or `null` for none.
 fn title_block<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     let v = Value::deserialize(d)?;
-    if !v.is_null() && !matches!(v.as_str(), Some("built-in" | "compact")) {
+    if !v.is_null() && !matches!(v.as_str(), Some("built-in" | "compact" | "tcvn")) {
         serde_json::from_value::<solidcraft_geom::title_block::TitleBlock>(v.clone())
             .map_err(|e| serde::de::Error::custom(whole(format!("`title_block`: {e}"))))?;
     }
@@ -58,6 +58,14 @@ fn number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     match Value::deserialize(d)?.as_f64().and_then(crate::params::finite) {
         Some(x) => Ok(Some(x)),
         None => Err(serde::de::Error::custom("must be a number")),
+    }
+}
+
+/// Whether a sheet has a filing margin.
+fn flag<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Bool(on) => Ok(Some(on)),
+        _ => Err(serde::de::Error::custom(whole("`filing_margin` is true or false"))),
     }
 }
 
@@ -156,10 +164,16 @@ pub struct SheetSettings {
     pub orientation: Option<String>,
     /// Its title block: a definition (`size_mm`, `outline_line_mm`, `cell_line_mm`, `cells`) that
     /// sits on the drawing border's lower-right corner and must fit inside it, `"built-in"` for the
-    /// built-in block, `"compact"` for its 49 mm form without the ISO 7200 row, or `null` for none.
+    /// built-in block, `"compact"` for its 49 mm form without the ISO 7200 row, `"tcvn"` for the built-in
+    /// one labelled in Vietnamese (TCVN 3821), or `null` for none.
     #[serde(default, deserialize_with = "title_block", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub title_block: Option<Value>,
+    /// Whether its drawing border leaves a 20 mm filing margin on the left (ISO 5457, TCVN 7285), in
+    /// place of the border's own. Needs a border.
+    #[serde(default, deserialize_with = "flag", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub filing_margin: Option<bool>,
     /// The resolution its pictures are rendered at: 25 to 2400 dots per inch.
     #[serde(default, deserialize_with = "number", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]

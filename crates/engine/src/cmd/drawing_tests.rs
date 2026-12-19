@@ -279,6 +279,12 @@ fn a_drawing_starts_from_a_template() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.drawings.len(), 2, "undo takes the drawing away whole");
 
+    // A TCVN template: the first angle, A4 upright, the decimal comma and Vietnamese, unless asked otherwise.
+    let made = run(&mut s, "drawing.create", json!({"template": "tcvn-a4-part", "name": "TCVN"}));
+    assert_eq!((&made["sheets"][0]["size_mm"], &made["projection"], &made["language"]), (&json!([210.0, 297.0]), &json!("first"), &json!("vi")));
+    assert_eq!(s.drawing("test").unwrap().drafting_profile().id, "tcvn_7583_1");
+    run(&mut s, "drawing.close", json!({}));
+
     // An assembly of two components: A2, with the assembly note.
     let mut s = Session::default();
     for (name, corner) in [("Bracket", [0, 0, 0]), ("Pin", [100, 0, 0])] {

@@ -119,7 +119,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease -x cargoNdk \
             -Psolidcraft.abis=arm64-v8a \
-            -Psolidcraft.portRevision=1 \
+            -Psolidcraft.portRevision=2 \
             -Psolidcraft.ndkVersion=28.2.13676358
 
       - name: Verify APK output & size
@@ -132,14 +132,14 @@ jobs:
       - name: Upload Tab S8 Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SolidCraft-0.68.0a-TabS8-arm64
+          name: SolidCraft-0.68.0b-TabS8-arm64
           path: apps/solidcraft-android/android/app/build/outputs/apk/release/SolidCraft-*-release.apk
           retention-days: 30
 
   verify-tests:
     name: Verify Tab S8 Unit Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       RUST_MIN_STACK: "8388608"
       CARGO_BUILD_JOBS: "3"
@@ -195,7 +195,26 @@ jobs:
             base_view_finish_remembers_defaults_and_flushes_parent \
             android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks \
             mcp_server \
-            device_heat
+            device_heat \
+            drawing_workspace:: \
+            drawing_sheet_page:: \
+            new_drawings_start_from_the_preferred_template \
+            page_files_keep_their_fields_sorted
+
+      - name: Run 2D drawing tests (standards, line colours, export, sections)
+        # Also after a failure above: one run then reports every failing suite.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --profile ci -p solidcraft-color -p solidcraft-geom -p solidcraft-doc -p solidcraft-io --lib --no-fail-fast -- \
+            sheet_lines title_block drawing:: drafting_profile paper
+
+      - name: Run 2D drawing command tests
+        # Also after a failure above: one run then reports every failing suite.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --profile ci -p solidcraft-engine --lib -- \
+            cmd::drawing:: drawing_export drawing_sheet title_block_text drawing_view_lines
+          cargo test --profile ci -p solidcraft-engine --test integration -- drawing_sheet
 
       - name: Run Tab S8 OpenGL ES shader tests
         # Also after a failure above: one run then reports every failing suite.

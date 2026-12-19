@@ -2773,8 +2773,12 @@ pub(crate) fn new_drawing_template<'a>(doc: &solidcraft_engine::doc::Document, p
 pub(crate) fn new_drawing_params_for(doc: &solidcraft_engine::doc::Document, p: &Prefs, mut params: Value) -> Value {
     let Some(given) = params.as_object_mut() else { return params };
     if !given.contains_key("template") {
-        given.insert("template".into(), json!(new_drawing_template(doc, p)));
-        given.entry("projection").or_insert_with(|| json!(p.default_projection));
+        let from = new_drawing_template(doc, p);
+        given.insert("template".into(), json!(from));
+        // SolidCraft Android port: a TCVN template keeps the first angle its standard asks for.
+        if !template::is_tcvn(from) {
+            given.entry("projection").or_insert_with(|| json!(p.default_projection));
+        }
         let font = p.ui_font.trim();
         if solidcraft_engine::sketch::check_family(font).is_ok() {
             given.entry("font").or_insert_with(|| json!(font));
@@ -5355,6 +5359,7 @@ fn prepare_preferences(
         "drawing_dimension_line_colour",
         "drawing_dimension_text_colour",
         "drawing_hidden_line_colour",
+        "drawing_visible_line_colour",
     ];
     for key in colours {
         if let Some(v) = p.get(key)

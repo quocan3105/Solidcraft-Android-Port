@@ -100,8 +100,8 @@ impl DraftingProfile {
         Self::built_ins().to_vec()
     }
 
-    pub(crate) fn built_ins() -> &'static [DraftingProfile; 3] {
-        static PROFILES: LazyLock<[DraftingProfile; 3]> = LazyLock::new(|| {
+    pub(crate) fn built_ins() -> &'static [DraftingProfile; 4] {
+        static PROFILES: LazyLock<[DraftingProfile; 4]> = LazyLock::new(|| {
             let point = NumberFormat::default();
             [
                 DraftingProfile::default(),
@@ -116,6 +116,14 @@ impl DraftingProfile {
                     trailing_zeros_outside_mm: true,
                     ..DraftingProfile::new("asme_y14_5", "ASME Y14.5", "ASME Y14.5-2018", NumberFormat { trailing_zeros: false, ..point }, Repeat::X)
                 },
+                // SolidCraft Android port: TCVN 7583-1:2006 takes ISO 129-1:2004 as it is, so its numbers are ISO 129-1's.
+                DraftingProfile::new(
+                    "tcvn_7583_1",
+                    "TCVN",
+                    "TCVN 7583-1:2006 (ISO 129-1:2004)",
+                    NumberFormat { marker: DecimalMarker::Comma, ..point },
+                    Repeat::Times,
+                ),
             ]
         });
         &PROFILES

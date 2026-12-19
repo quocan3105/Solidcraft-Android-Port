@@ -23,6 +23,8 @@ const FORMATS: [(&str, &str, &str); 4] = [
     ("ui.drawing_export.dxf", "dxf", "dxf"),
 ];
 pub(super) const DXF_FORMAT: usize = 3;
+/// A PNG's resolutions offered beside the sheet's own, in dots per inch.
+const DPI: [u32; 4] = [150, 300, 600, 1200];
 
 /// The panel's choices, kept while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +37,9 @@ pub(crate) struct ExportForm {
     pub(crate) line_kinds: bool,
     /// A PDF whose text is glyph outlines, not real text.
     pub(crate) text_outlines: bool,
+    // SolidCraft Android port: a PNG's resolution
+    /// Index into [`DPI`]: a PNG's dots per inch, first the sheet's own.
+    pub(crate) dpi: usize,
     /// The provenance stamp, when chosen; none uses the format's default.
     pub(crate) stamp: Option<bool>,
     /// Explicit SVG or PNG selection, or the sheet shown when absent.
@@ -49,10 +54,10 @@ impl ExportForm {
     }
 }
 
-/// Whether the format's file shows the lines' colours: a PDF or SVG does; the panel's PNG is grey
-/// and a DXF colours its lines by layer.
+/// Whether the format's file shows the lines' colours: a PDF or SVG does, and so does a PNG, which is
+/// grey unless asked for them; a DXF colours its lines by layer.
 fn shows_line_colours(format: &str) -> bool {
-    matches!(format, "pdf" | "svg")
+    matches!(format, "pdf" | "svg" | "png")
 }
 
 fn tr(id: &'static str) -> &'static str {
@@ -69,6 +74,14 @@ fn params(form: &ExportForm, sheet: Option<u64>) -> Value {
     };
     if form.line_kinds && shows_line_colours(format) {
         params["lines"] = json!("kinds");
+        if format == "png" {
+            params["colour"] = json!("rgb");
+        }
+    }
+    if format == "png"
+        && let Some(dpi) = form.dpi.checked_sub(1).and_then(|index| DPI.get(index))
+    {
+        params["dpi"] = json!(dpi);
     }
     if format == "pdf" && form.text_outlines {
         params["text"] = json!("outlines");
@@ -303,6 +316,12 @@ pub(super) fn panel(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
             crate::scenario::publish_handle("drawing:export:lines", r.rect.center());
             form.line_kinds = lines == 1;
         }
+        if FORMATS[form.format.min(FORMATS.len() - 1)].1 == "png" {
+            let labels: Vec<String> = DPI.iter().map(|dpi| format!("{dpi} dpi")).collect();
+            let labels: Vec<&str> = std::iter::once(tr!("ui.drawing_export.dpi_sheet")).chain(labels.iter().map(String::as_str)).collect();
+            let r = ui_kit::choice_row(ui, tr!("ui.drawing_export.dpi"), "drawing:export:dpi", &mut form.dpi, &labels);
+            crate::scenario::publish_handle("drawing:export:dpi", r.rect.center());
+        }
         if FORMATS[form.format.min(FORMATS.len() - 1)].1 != "dxf" {
             let shown = usize::from(form.stamped());
             let mut stamp = shown;
@@ -337,7 +356,7 @@ pub(super) fn panel(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter(|(key, _)| matches!(key.as_str(), "lines" | "line_colours"))
+                .filter(|(key, _)| matches!(key.as_str(), "lines" | "line_colours" | "colour" | "dpi"))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             export_selected(app, selected, format, extension, form.stamp, lines);
@@ -558,12 +577,17 @@ pub(super) mod tests {
         let outlines = ExportForm { all_sheets: true, text_outlines: true, ..Default::default() };
         assert_eq!(params(&outlines, sheet), json!({"format": "pdf", "text": "outlines"}), "the old outline text, asked for");
         assert_eq!(params(&ExportForm { format: 1, ..outlines }, sheet), json!({"format": "svg", "sheet": id}), "text is for pdf");
-        // Lines by kind for the files that show the lines' colours; the PNG and DXF pass it over.
+        // Lines by kind for the files that show the lines' colours, a PNG in colour; the DXF passes it over.
         // Not chosen, the command's own default draws every line black.
         let kinds = |format| params(&ExportForm { format, all_sheets: true, line_kinds: true, ..Default::default() }, sheet);
         assert_eq!(kinds(0), json!({"format": "pdf", "lines": "kinds"}));
         assert_eq!(kinds(1), json!({"format": "svg", "sheet": id, "lines": "kinds"}));
-        assert_eq!((kinds(2), kinds(3)), (json!({"format": "png", "sheet": id}), json!({"format": "dxf", "sheet": id})));
+        assert_eq!(kinds(2), json!({"format": "png", "sheet": id, "lines": "kinds", "colour": "rgb"}));
+        assert_eq!(kinds(3), json!({"format": "dxf", "sheet": id}));
+        // A PNG's resolution when one is chosen; it is for pictures alone.
+        let at = |format, dpi| params(&ExportForm { format, dpi, ..Default::default() }, sheet);
+        assert_eq!(at(2, 2), json!({"format": "png", "sheet": id, "dpi": 300}));
+        assert_eq!((at(2, 9), at(1, 2)), (json!({"format": "png", "sheet": id}), json!({"format": "svg", "sheet": id})));
         // Preserve the main panel's provenance defaults and explicit choices.
         assert!(ExportForm::default().stamped());
         assert!(!ExportForm { format: 1, ..Default::default() }.stamped());

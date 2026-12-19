@@ -53,6 +53,9 @@ macro_rules! design_preferences {
             drawing_sheet_colour: String = "white".into(), PAGE_DESIGN;
             /// Where the Drawing workspace shows its sheet chooser.
             drawing_sheets_visibility: String = "multiple".into(), PAGE_DESIGN;
+            /// Your colour for the visible lines of a drawing's views (outlines, edges and hatching), or
+            /// `None` for the sheet's ink.
+            drawing_visible_line_colour: Option<[u8; 3]> = None, PAGE_DESIGN;
             /// The file name File › Export and Save As Mesh offer: `{design}` and `{body}` stand for the
             /// design's and the exported body's names (`export_name`). `{component}` names an explicitly
             /// exported component (otherwise the usual export name). Empty: the design name for the

@@ -43,9 +43,40 @@ fn can_create(app: &SolveApp) -> bool {
     app.session.open_drawing.is_none() && !app.session.doc.features.is_empty() && !app.file_picker_busy()
 }
 
+// SolidCraft Android port: the ISO or TCVN standard of new drawings, beside the three ways to start one
+/// Whether new drawings start from the templates made to TCVN (true) or to ISO (false); none when
+/// both are template files of your own, which have no such choice.
+pub(super) fn standard(prefs: &crate::prefs::Prefs) -> Option<bool> {
+    let built_in = |name: &String| template::counterpart(name, true).map(|_| template::is_tcvn(name));
+    built_in(&prefs.part_drawing_template).or_else(|| built_in(&prefs.assembly_drawing_template))
+}
+
+/// Moves both template preferences to the same size made to TCVN (`tcvn`) or ISO. One that is a file
+/// of your own stays.
+pub(super) fn set_standard(app: &mut SolveApp, tcvn: bool) {
+    let prefs = &mut app.preferences;
+    for chosen in [&mut prefs.part_drawing_template, &mut prefs.assembly_drawing_template] {
+        if let Some(name) = template::counterpart(chosen, tcvn) {
+            *chosen = name.to_owned();
+        }
+    }
+}
+
+fn standard_row(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let Some(tcvn) = standard(&app.preferences) else { return };
+    let mut selected = usize::from(tcvn);
+    let segments =
+        ui_kit::Segments { workspace_accent: true, targets: &["drawing:first:standard:iso", "drawing:first:standard:tcvn"], ..Default::default() };
+    if ui_kit::row(ui, tr!("ui.drawing_settings.standard"), |ui| ui_kit::segmented(ui, &mut selected, &["ISO", "TCVN"], segments)) {
+        set_standard(app, selected == 1);
+    }
+}
+
 fn default_caption(app: &SolveApp) -> String {
     let chosen = crate::prefs::new_drawing_template(&app.session.doc, &app.preferences);
     let projection = match app.preferences.default_projection {
+        // A TCVN template keeps its own first angle.
+        _ if template::is_tcvn(chosen) => tr!("ui.first_angle"),
         Projection::First => tr!("ui.first_angle"),
         Projection::Third => tr!("ui.third_angle"),
     };
@@ -106,6 +137,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, bounds: Rect) {
                     ui.add_space(t.space_12);
                     let defaults = default_caption(app);
                     ui.vertical_centered(|ui| ui.label(RichText::new(defaults).size(t.font_caption).color(t.form_dim)));
+                    ui.add_space(t.space_8);
+                    standard_row(app, ui);
                 }
                 match chosen {
                     Some(Choice::Standard) => {

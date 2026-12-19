@@ -636,7 +636,7 @@ impl Drawing {
     pub fn drafting_profile(&self) -> &DraftingProfile {
         self.drafting_profile.as_ref().unwrap_or_else(|| {
             use solidcraft_geom::gdt::Standard;
-            let [default, _, asme] = DraftingProfile::built_ins();
+            let [default, _, asme, _] = DraftingProfile::built_ins();
             match self.gdt_standard_in_use() {
                 Standard::AsmeY14_5_2018 => asme,
                 Standard::Iso1101_2017Iso5459_2024 => default,

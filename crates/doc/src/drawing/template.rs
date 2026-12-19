@@ -18,13 +18,16 @@
 //! ISO A2 ([`default_for`]). A drawing saved as a template replaces or changes them: a copy of a
 //! built-in with a company's changes, its own note among them, is a template like any other. A later
 //! built-in never changes a drawing made from an earlier one: a drawing keeps copies, never names.
+//! The `tcvn-` ones are the same sizes and kinds for drawings made to TCVN: the first angle, the filing
+//! margin and A4 upright (TCVN 7285:2003), the Vietnamese title block (TCVN 3821:2008) and numbers with
+//! a decimal comma (TCVN 7583-1:2006).
 //! An older name (`iso-a3`, before the built-ins came in two kinds) reads as that size's part one.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use solidcraft_geom::cell::{Part, Source};
+use solidcraft_geom::cell::{Part, Projection, Source};
 use solidcraft_geom::drawing_sheet::{self, DrawingBorderProfile, Orientation, PaperSize};
 use solidcraft_geom::revision::RevisionRecord;
 use solidcraft_geom::title_block::{self, CellKind, TitleBlock};
@@ -34,6 +37,7 @@ use super::note::{Anchor, Note};
 use super::sketch::{Owner, SheetSketch};
 use super::table::Kind;
 use super::{Drawing, FillPaint, OnSheet, PatternSnapshot, SheetComponent, SketchFill};
+use crate::drafting_profile::DraftingProfile;
 use crate::format::DRAWING;
 use crate::ids::{self, IdSource};
 use crate::{DocError, Document, Result};
@@ -50,6 +54,17 @@ pub const BUILT_INS: &[&str] = &[
     "iso-a1-assembly",
     "iso-a0-part",
     "iso-a0-assembly",
+    // SolidCraft Android port: the TCVN templates
+    "tcvn-a4-part",
+    "tcvn-a4-assembly",
+    "tcvn-a3-part",
+    "tcvn-a3-assembly",
+    "tcvn-a2-part",
+    "tcvn-a2-assembly",
+    "tcvn-a1-part",
+    "tcvn-a1-assembly",
+    "tcvn-a0-part",
+    "tcvn-a0-assembly",
 ];
 /// Where every built-in's ids come from, so one built-in is always the same bytes.
 const BUILT_IN_SEED: u64 = 3875;
@@ -67,6 +82,31 @@ const TOLERANCES_CELL: &str = "general_tolerances";
 pub const PART_TYPE: &str = "Part drawing";
 pub const ASSEMBLY_TYPE: &str = "Assembly";
 const TYPE_CELL: &str = "document_type";
+/// The same for the TCVN built-ins, in Vietnamese.
+const TCVN_PART_NOTE: &str = "Nếu không ghi: kích thước dài ±0,2 mm, góc ±0,5°. Vát cạnh sắc 0,2 mm.";
+const TCVN_ASSEMBLY_NOTE: &str = "Nếu không ghi: vị trí ±0,5 mm, góc ±1°. Dung sai chi tiết: xem bản vẽ chi tiết.";
+const TCVN_PART_TYPE: &str = "Bản vẽ chi tiết";
+const TCVN_ASSEMBLY_TYPE: &str = "Bản vẽ lắp";
+
+/// The standard a built-in is made to, by its name's first part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Made {
+    Iso,
+    Tcvn,
+}
+
+/// Whether `name` is a built-in made to TCVN: it sets its own projection, the first angle.
+pub fn is_tcvn(name: &str) -> bool {
+    parse(name).is_some_and(|(made_to, ..)| made_to == Made::Tcvn)
+}
+
+/// The built-in of the same size and kind as `name` made to TCVN (`tcvn`) or to ISO; none when `name`
+/// is no built-in, as a template file's path.
+pub fn counterpart(name: &str, tcvn: bool) -> Option<&'static str> {
+    let (_, size, _, assembly) = parse(name)?;
+    let wanted = if tcvn { Made::Tcvn } else { Made::Iso };
+    BUILT_INS.iter().copied().find(|other| parse(other).is_some_and(|(made_to, s, _, a)| (made_to, s, a) == (wanted, size, assembly)))
+}
 
 /// The built-in a new drawing starts from when nothing else is chosen: ISO A3 for a part, ISO A2 for
 /// an assembly.
@@ -462,23 +502,27 @@ fn with_logos(block: &TitleBlock, logos: &BTreeMap<u64, u64>) -> TitleBlock {
     block
 }
 
-/// The built-in `name`'s paper size, its title ("ISO A3") and whether it is an assembly's; none for
-/// another name. An older name without its kind is the part's.
-fn parse(name: &str) -> Option<(PaperSize, String, bool)> {
-    let rest = name.strip_prefix("iso-")?;
+/// The built-in `name`'s standard, its paper size, its title ("ISO A3") and whether it is an
+/// assembly's; none for another name. An older ISO name without its kind is the part's.
+fn parse(name: &str) -> Option<(Made, PaperSize, String, bool)> {
+    let (made_to, standard, rest) = match name.strip_prefix("iso-") {
+        Some(rest) => (Made::Iso, "ISO", rest),
+        None => (Made::Tcvn, "TCVN", name.strip_prefix("tcvn-")?),
+    };
     let (size, assembly) = match rest.split_once('-') {
+        None if made_to == Made::Tcvn => return None,
         None => (rest, false),
         Some((size, "part")) => (size, false),
         Some((size, "assembly")) => (size, true),
         Some(_) => return None,
     };
     let (paper, label) = SIZES.into_iter().find(|(_, label)| label.to_ascii_lowercase() == size)?;
-    Some((paper, format!("ISO {label}"), assembly))
+    Some((made_to, paper, format!("{standard} {label}"), assembly))
 }
 
 /// The title of the built-in template `name` ("ISO A3"), without making it; none for another name.
 pub fn title(name: &str) -> Option<String> {
-    parse(name).map(|(_, title, _)| title)
+    parse(name).map(|(_, _, title, _)| title)
 }
 
 /// Whether the built-in template `name` is an assembly's; none for another name.
@@ -488,7 +532,10 @@ pub fn assembly(name: &str) -> Option<bool> {
 
 /// The built-in template `name` ([`BUILT_INS`]), made now; none for another name.
 pub fn built_in(name: &str) -> Option<Result<Drawing>> {
-    let (size, title, assembly) = parse(name)?;
+    let (made_to, size, title, assembly) = parse(name)?;
+    if made_to == Made::Tcvn {
+        return Some(made_to_tcvn(&title, size, assembly));
+    }
     let (note, kind) = if assembly { (ASSEMBLY_NOTE, ASSEMBLY_TYPE) } else { (PART_NOTE, PART_TYPE) };
     // Every size lies flat, A4 too: a sheet stands upright only when Portrait is chosen (#21676).
     Some(made(&title, drawing_sheet::Sheet::standard(size, Orientation::Landscape), note, kind))
@@ -504,6 +551,25 @@ fn made(title: &str, paper: drawing_sheet::Sheet, note: &str, kind: &str) -> Res
         first.title_block = Some(title_block::default_block());
         first.title_block_overrides.insert(TOLERANCES_CELL.into(), note.into());
         first.title_block_overrides.insert(TYPE_CELL.into(), kind.into());
+    }
+    check(&d)?;
+    Ok(d)
+}
+
+/// One sheet of `size` as TCVN lays it: A4 upright and the larger sizes flat, with the 20 mm filing
+/// margin on the left (TCVN 7285:2003, which takes ISO 5457:1999), the Vietnamese title block, the
+/// first angle, and numbers as TCVN 7583-1:2006 writes them.
+fn made_to_tcvn(title: &str, size: PaperSize, assembly: bool) -> Result<Drawing> {
+    let (note, kind) = if assembly { (TCVN_ASSEMBLY_NOTE, TCVN_ASSEMBLY_TYPE) } else { (TCVN_PART_NOTE, TCVN_PART_TYPE) };
+    let orientation = if size == PaperSize::A4 { Orientation::Portrait } else { Orientation::Landscape };
+    let mut d = made(title, drawing_sheet::Sheet::standard(size, orientation), note, kind)?;
+    d.language = "vi".into();
+    d.projection = Projection::First;
+    d.drafting_profile = DraftingProfile::built_ins().iter().find(|profile| profile.id == "tcvn_7583_1").cloned();
+    if let Some(first) = d.sheets.first_mut() {
+        let first = Arc::make_mut(first);
+        first.border = Some(DrawingBorderProfile { filing_margin: true, ..DrawingBorderProfile::iso() });
+        first.title_block = Some(title_block::tcvn_block());
     }
     check(&d)?;
     Ok(d)

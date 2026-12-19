@@ -367,6 +367,27 @@ fn a_sheets_title_block_by_command() {
     assert_eq!(sheets(&s)[1].title_block, Some(solidcraft_geom::title_block::compact_block()));
 }
 
+/// The filing margin moves the drawing border's left side to 20 mm and back, one undo step each, and a
+/// sheet can take the Vietnamese title block, which keeps what was typed over a cell of that name.
+#[test]
+fn a_sheet_takes_tcvns_filing_margin_and_title_block() {
+    let mut s = drawing_session();
+    let left = |s: &Session| sheets(s)[0].border.as_ref().unwrap().layout(&sheets(s)[0].sheet).unwrap().drawing_border.min.x;
+    assert_eq!(left(&s), 10.0);
+    let steps = s.undo.len();
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "filing_margin": true}));
+    assert_eq!((left(&s), s.undo.len()), (20.0, steps + 1));
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "filing_margin": true}));
+    assert_eq!(s.undo.len(), steps + 1, "nothing changes: no undo step");
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "title_block_overrides": {"created_by": "Trần Văn A"}}));
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "title_block": "tcvn"}));
+    assert_eq!(sheets(&s)[0].title_block, Some(solidcraft_geom::title_block::tcvn_block()));
+    assert_eq!(sheets(&s)[0].title_block_overrides.get("created_by").map(String::as_str), Some("Trần Văn A"));
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "filing_margin": false}));
+    assert_eq!(left(&s), 10.0);
+    assert!(refused(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "filing_margin": "left"})).contains("true or false"));
+}
+
 /// A view a new block covers is listed with the ones the drawing space leaves out, and nothing
 /// moves; a block clear of every view lists none.
 #[test]

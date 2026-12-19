@@ -253,6 +253,11 @@ fn a_view_with_hidden_lines_exports_dashed() {
     let mine = json!({"sheet": ids::encode(sheet), "lines": "kinds", "line_colours": colours.clone()});
     let chosen = run(&mut s, CMD, mine)["svg"].as_str().unwrap().to_string();
     assert_eq!((chosen.matches("stroke=\"#123456\" stroke-width").count(), chosen.matches(&hidden).count()), (7, 0), "{chosen}");
+    // Visible lines are the ink until chosen; chosen, only they take the colour.
+    let outlines = json!({"sheet": ids::encode(sheet), "lines": "kinds", "line_colours": {"visible": [0x12, 0x34, 0x56]}});
+    let outlined = run(&mut s, CMD, outlines)["svg"].as_str().unwrap().to_string();
+    assert!(outlined.contains("stroke=\"#123456\" stroke-width") && !kinds.contains("#123456"), "{outlined}");
+    assert_eq!(outlined.matches(&hidden).count(), 7, "the hidden lines keep theirs: {outlined}");
     for lines in [json!("black"), Value::Null] {
         let mut params = json!({"sheet": ids::encode(sheet), "line_colours": colours.clone()});
         if !lines.is_null() {

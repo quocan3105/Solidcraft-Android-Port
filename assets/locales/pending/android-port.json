@@ -76,7 +76,19 @@
     "heat.hot": "hot",
     "heat.full_speed": "SolidCraft runs at full speed.",
     "heat.reduced": "To let the device cool, the screen draws at most {hz} times a second, the model is coarser while it moves, and long computations use {n} threads.",
-    "heat.battery": "Battery: {t} °C"
+    "heat.battery": "Battery: {t} °C",
+    "ui.sheet_page.lines.visible": "Visible line color",
+    "ui.drawing_export.dpi": "Resolution",
+    "ui.drawing_export.dpi_sheet": "The sheet's own",
+    "ui.drawing_settings.standard": "Standard",
+    "ui.drawing_settings.standard_help": "How numbers and tolerances are written in dimensions. A new drawing takes it from its template.",
+    "ui.title_block_form.title": "Title Block",
+    "ui.title_block_form.open": "Fill in title block…",
+    "ui.title_block_form.help": "An empty field shows what the design gives. Apply is one undo step.",
+    "ui.drawing_panel.filing_margin": "20 mm filing margin on the left",
+    "ui.drawing_section.offset": "Offset",
+    "ui.drawing_section.step_offset": "Click where it turns next: a step across, then a part along. After a part along you can finish the line.",
+    "ui.drawing_section.finish_line": "Finish Line"
   },
   "de": {
     "Bevel": "Kegelrad",
@@ -155,11 +167,24 @@
     "heat.hot": "heiß",
     "heat.full_speed": "SolidCraft läuft mit voller Geschwindigkeit.",
     "heat.reduced": "Damit das Gerät abkühlt, zeichnet der Bildschirm höchstens {hz}-mal pro Sekunde, das Modell ist in Bewegung gröber, und lange Berechnungen nutzen {n} Threads.",
-    "heat.battery": "Akku: {t} °C"
+    "heat.battery": "Akku: {t} °C",
+    "ui.sheet_page.lines.visible": "Farbe sichtbarer Linien",
+    "ui.drawing_export.dpi": "Auflösung",
+    "ui.drawing_export.dpi_sheet": "Die des Blatts",
+    "ui.drawing_settings.standard": "Norm",
+    "ui.drawing_settings.standard_help": "Wie Zahlen und Toleranzen in Maßen geschrieben werden. Eine neue Zeichnung übernimmt sie aus ihrer Vorlage.",
+    "ui.title_block_form.title": "Schriftfeld",
+    "ui.title_block_form.open": "Schriftfeld ausfüllen…",
+    "ui.title_block_form.help": "Ein leeres Feld zeigt, was die Konstruktion vorgibt. Übernehmen ist ein Rückgängig-Schritt.",
+    "ui.drawing_panel.filing_margin": "20 mm Heftrand links",
+    "ui.drawing_section.offset": "Versetzt",
+    "ui.drawing_section.step_offset": "Klicken, wo die Linie als Nächstes abbiegt: ein Versatz quer, dann ein Stück längs. Nach einem Stück längs lässt sie sich beenden.",
+    "ui.drawing_section.finish_line": "Linie beenden"
   },
   "en-GB": {
     "touch_pick.button": "Pick with a crosshair (finger only)",
-    "crash.save_copy": "Save a copy"
+    "crash.save_copy": "Save a copy",
+    "ui.sheet_page.lines.visible": "Visible line colour"
   },
   "ja": {
     "Bevel": "かさ歯車",
@@ -238,7 +263,19 @@
     "heat.hot": "高温",
     "heat.full_speed": "SolidCraftは全速で動作しています。",
     "heat.reduced": "端末を冷ますため、画面の描画は毎秒最大{hz}回、動かしている間のモデルは粗く、長い計算は{n}スレッドで行います。",
-    "heat.battery": "バッテリー：{t} °C"
+    "heat.battery": "バッテリー：{t} °C",
+    "ui.sheet_page.lines.visible": "外形線の色",
+    "ui.drawing_export.dpi": "解像度",
+    "ui.drawing_export.dpi_sheet": "シートの設定",
+    "ui.drawing_settings.standard": "規格",
+    "ui.drawing_settings.standard_help": "寸法の数値と公差の書き方です。新しい図面はテンプレートの規格を使います。",
+    "ui.title_block_form.title": "表題欄",
+    "ui.title_block_form.open": "表題欄を入力…",
+    "ui.title_block_form.help": "空の欄にはデザインの値が表示されます。適用は1回の取り消しで戻せます。",
+    "ui.drawing_panel.filing_margin": "左に 20 mm のとじ代",
+    "ui.drawing_section.offset": "階段",
+    "ui.drawing_section.step_offset": "次に曲がる位置をクリックします。横への段、次に線に沿う部分の順です。線に沿う部分の後で線を終了できます。",
+    "ui.drawing_section.finish_line": "線を終了"
   },
   "ko": {
     "Bevel": "베벨 기어",
@@ -317,7 +354,19 @@
     "heat.hot": "뜨거움",
     "heat.full_speed": "SolidCraft가 최고 속도로 실행됩니다.",
     "heat.reduced": "기기를 식히기 위해 화면은 초당 최대 {hz}번 그리고, 움직이는 동안 모델은 더 거칠게 표시하며, 긴 계산은 스레드 {n}개를 씁니다.",
-    "heat.battery": "배터리: {t} °C"
+    "heat.battery": "배터리: {t} °C",
+    "ui.sheet_page.lines.visible": "외형선 색상",
+    "ui.drawing_export.dpi": "해상도",
+    "ui.drawing_export.dpi_sheet": "시트 설정",
+    "ui.drawing_settings.standard": "표준",
+    "ui.drawing_settings.standard_help": "치수의 숫자와 공차를 쓰는 방식입니다. 새 도면은 템플릿의 표준을 따릅니다.",
+    "ui.title_block_form.title": "표제란",
+    "ui.title_block_form.open": "표제란 채우기…",
+    "ui.title_block_form.help": "빈 칸에는 디자인의 값이 표시됩니다. 적용은 실행 취소 한 번으로 되돌립니다.",
+    "ui.drawing_panel.filing_margin": "왼쪽에 20 mm 철 여백",
+    "ui.drawing_section.offset": "계단",
+    "ui.drawing_section.step_offset": "다음에 꺾이는 위치를 클릭하세요. 가로지르는 단, 그다음 선을 따르는 부분 순서입니다. 선을 따르는 부분 뒤에 선을 끝낼 수 있습니다.",
+    "ui.drawing_section.finish_line": "선 끝내기"
   },
   "vi": {
     "prefs.mcp_server": "Máy chủ MCP",
@@ -379,7 +428,19 @@
     "heat.hot": "nóng",
     "heat.full_speed": "SolidCraft đang chạy hết tốc độ.",
     "heat.reduced": "Để máy nguội bớt, màn hình vẽ tối đa {hz} lần mỗi giây, mô hình thô hơn khi đang xoay, và phép tính dài chỉ dùng {n} luồng.",
-    "heat.battery": "Pin: {t} °C"
+    "heat.battery": "Pin: {t} °C",
+    "ui.sheet_page.lines.visible": "Màu nét thấy",
+    "ui.drawing_export.dpi": "Độ phân giải",
+    "ui.drawing_export.dpi_sheet": "Theo trang vẽ",
+    "ui.drawing_settings.standard": "Tiêu chuẩn",
+    "ui.drawing_settings.standard_help": "Cách viết số và dung sai của kích thước. Bản vẽ mới lấy theo bản mẫu của nó.",
+    "ui.title_block_form.title": "Khung tên",
+    "ui.title_block_form.open": "Điền khung tên…",
+    "ui.title_block_form.help": "Ô để trống sẽ hiện giá trị lấy từ thiết kế. Áp dụng là một bước hoàn tác.",
+    "ui.drawing_panel.filing_margin": "Lề đóng tập 20 mm bên trái",
+    "ui.drawing_section.offset": "Cắt bậc",
+    "ui.drawing_section.step_offset": "Nhấp vào chỗ đường cắt rẽ tiếp: một bậc ngang, rồi một đoạn dọc. Sau một đoạn dọc, bạn có thể kết thúc đường cắt.",
+    "ui.drawing_section.finish_line": "Kết thúc đường cắt"
   },
   "zh": {
     "Bevel": "锥齿轮",
@@ -458,6 +519,18 @@
     "heat.hot": "过热",
     "heat.full_speed": "SolidCraft 正在全速运行。",
     "heat.reduced": "为了让设备降温，屏幕每秒最多绘制 {hz} 次，模型移动时显示较粗略，长时间计算使用 {n} 个线程。",
-    "heat.battery": "电池：{t} °C"
+    "heat.battery": "电池：{t} °C",
+    "ui.sheet_page.lines.visible": "可见线颜色",
+    "ui.drawing_export.dpi": "分辨率",
+    "ui.drawing_export.dpi_sheet": "图纸自身的设置",
+    "ui.drawing_settings.standard": "标准",
+    "ui.drawing_settings.standard_help": "尺寸中数字和公差的写法。新工程图采用其模板的标准。",
+    "ui.title_block_form.title": "标题栏",
+    "ui.title_block_form.open": "填写标题栏…",
+    "ui.title_block_form.help": "留空的字段显示设计中的值。应用只算一步撤销。",
+    "ui.drawing_panel.filing_margin": "左侧 20 mm 装订边",
+    "ui.drawing_section.offset": "阶梯",
+    "ui.drawing_section.step_offset": "点击剖切线下一个转折处：先横向错开一步，再沿线走一段。走完一段后即可结束该线。",
+    "ui.drawing_section.finish_line": "结束剖切线"
   }
 }

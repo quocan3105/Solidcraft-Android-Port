@@ -31,6 +31,8 @@ pub(super) struct SheetSettingsDraft {
     pub(super) name: Option<String>,
     pub(super) scale: Option<String>,
     pub(super) dpi: Option<String>,
+    /// A custom paper's short and long side.
+    pub(super) sides: [Option<String>; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -931,6 +933,8 @@ const SIZES: &[PaperSize] =
     &[PaperSize::A4, PaperSize::A3, PaperSize::A2, PaperSize::A1, PaperSize::A0, PaperSize::A5, PaperSize::Letter, PaperSize::AnsiB];
 static STANDARD_TITLE_BLOCK: LazyLock<TitleBlock> = LazyLock::new(title_block::default_block);
 static COMPACT_TITLE_BLOCK: LazyLock<TitleBlock> = LazyLock::new(title_block::compact_block);
+// SolidCraft Android port: the TCVN title block, filing margin, custom paper and line colours in Sheet Settings
+static TCVN_TITLE_BLOCK: LazyLock<TitleBlock> = LazyLock::new(title_block::tcvn_block);
 
 pub(super) fn valid_sheet_name(name: &str) -> bool {
     name.is_empty() || (!name.trim().is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(char::is_control))
@@ -1225,6 +1229,12 @@ pub(super) fn paper_border(ui: &mut egui::Ui, paper: Option<Paper>, border: Opti
             Some(SheetSize::Standard(size)) => format!("ISO 5457 · {}", size_name(size)),
             _ => "ISO 5457".to_owned(),
         },
+        Some(border) if *border == (DrawingBorderProfile { filing_margin: true, ..DrawingBorderProfile::iso() }) => {
+            match paper.map(|paper| paper.size) {
+                Some(SheetSize::Standard(size)) => format!("ISO 5457 / TCVN 7285 · {}", size_name(size)),
+                _ => "ISO 5457 / TCVN 7285".to_owned(),
+            }
+        }
         Some(_) => tr!("ui.graphics_custom").to_owned(),
         None => tr!("ui.drawing_panel.none").to_owned(),
     };
@@ -1324,6 +1334,7 @@ pub(super) fn sheet_settings(app: &mut SolveApp, ui: &mut egui::Ui) {
 
             next_sheet_section(ui, "ui.drawing_panel.screen");
             ui_kit::row(ui, tr!("ui.sheet_page.colour"), |ui| crate::drawing_sheet_page::colour_choice(app, ui));
+            crate::drawing_sheet_page::line_colour_rows(app, ui);
         });
         ui.add_space(t.space_8);
         ui.separator();
@@ -1353,6 +1364,13 @@ fn title_block_design_field(app: &mut SolveApp, ui: &mut egui::Ui, drawing: &Dra
             _ => Value::Null,
         };
         change_sheet(app, sheet.id, "documents", documents);
+    }
+    if sheet.title_block.is_some() {
+        let fill = ui_kit::button(ui, tr!("ui.title_block_form.open"), Button::Normal);
+        crate::scenario::publish_target("drawing:settings:title_block_form", fill.rect);
+        if fill.clicked() {
+            super::title_block_form::open(app);
+        }
     }
 }
 
@@ -1464,11 +1482,50 @@ fn commit_sheet_dpi(app: &mut SolveApp, sheet_id: u64, current_dpi: f64, text: &
     }
 }
 
+/// A custom paper's side: kept when it reads as a number above 0 and differs; the engine refuses one
+/// that is too long, or too short for the sheet's border. Nothing on a standard size.
+fn commit_sheet_side(app: &mut SolveApp, sheet_id: u64, size: SheetSize, side: usize, text: &str) {
+    let SheetSize::Custom { sides_mm: [a, b] } = size else { return };
+    let mut sides = [a.min(b), a.max(b)];
+    let Some(slot) = sides.get_mut(side) else { return };
+    if let Ok(value) = text.trim().replace(',', ".").parse::<f64>()
+        && value.is_finite()
+        && value > 0.0
+        && value != *slot
+    {
+        *slot = value;
+        change_sheet(app, sheet_id, "size", json!(SheetSize::Custom { sides_mm: sides }));
+    }
+}
+
+/// The two sides of a custom paper, each with its own draft.
+fn custom_paper_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
+    let SheetSize::Custom { sides_mm: [a, b] } = sheet.sheet.size else { return };
+    let rows = [(tr!("ui.drawing_first.short_side"), a.min(b)), (tr!("ui.drawing_first.long_side"), a.max(b))];
+    for (side, (label, value)) in rows.into_iter().enumerate() {
+        let draft = app.drawing_workspace.sheet_settings_draft.sides.get(side).cloned().flatten();
+        let mut text = draft.unwrap_or_else(|| value.to_string());
+        let (enter, response) = ui_kit::row(ui, label, |ui| ui_kit::text_field_reserving(ui, &mut text, "mm", 0.0));
+        crate::scenario::publish_target(&format!("drawing:settings:side:{side}"), response.rect);
+        let kept = if enter || response.lost_focus() {
+            commit_sheet_side(app, sheet.id, sheet.sheet.size, side, &text);
+            None
+        } else if response.changed() {
+            Some(text)
+        } else {
+            continue;
+        };
+        if let Some(slot) = app.drawing_workspace.sheet_settings_draft.sides.get_mut(side) {
+            *slot = kept;
+        }
+    }
+}
+
 /// Commits any text left in the sheet settings fields when their panel closes, so a value typed
 /// but not yet entered is not lost.
 pub(super) fn flush_sheet_settings(app: &mut SolveApp) {
     let draft = std::mem::take(&mut app.drawing_workspace.sheet_settings_draft);
-    if draft.name.is_none() && draft.scale.is_none() && draft.dpi.is_none() {
+    if draft.name.is_none() && draft.scale.is_none() && draft.dpi.is_none() && draft.sides.iter().all(Option::is_none) {
         return;
     }
     let Some((uid, sheet_id)) = draft.owner else { return };
@@ -1476,14 +1533,14 @@ pub(super) fn flush_sheet_settings(app: &mut SolveApp) {
         return;
     }
     let Some(drawing_id) = app.session.open_drawing else { return };
-    let Some((current_name, current_scale, current_dpi)) = app
+    let Some((current_name, current_scale, current_dpi, size)) = app
         .session
         .doc
         .drawings
         .iter()
         .find(|drawing| drawing.id == drawing_id)
         .and_then(|drawing| drawing.sheets.iter().find(|sheet| sheet.id == sheet_id))
-        .map(|sheet| (sheet.name.clone(), sheet.scale, sheet.dpi))
+        .map(|sheet| (sheet.name.clone(), sheet.scale, sheet.dpi, sheet.sheet.size))
     else {
         return;
     };
@@ -1495,6 +1552,12 @@ pub(super) fn flush_sheet_settings(app: &mut SolveApp) {
     }
     if let Some(text) = &draft.dpi {
         commit_sheet_dpi(app, sheet_id, current_dpi, text);
+    }
+    let sides = draft.sides.iter().enumerate().filter_map(|(side, text)| text.as_ref().map(|text| (side, text)));
+    // Both typed: the second goes on what the first made of the paper.
+    for (side, text) in sides {
+        let now = app.session.drawing("drawing.inspect").ok().and_then(|d| d.sheets.iter().find(|s| s.id == sheet_id)).map(|s| s.sheet.size);
+        commit_sheet_side(app, sheet_id, now.unwrap_or(size), side, text);
     }
 }
 
@@ -1554,15 +1617,26 @@ fn sheet_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
                     ui_kit::section_heading(ui, tr!("ui.drawing_panel.gost_extended"));
                 }
                 if paper_option(ui, "drawing:settings:paper", size, sheet.sheet.size == SheetSize::Standard(size)) {
-                    new_size = Some(size);
+                    new_size = Some(SheetSize::Standard(size));
                 }
+            }
+            let custom = matches!(sheet.sheet.size, SheetSize::Custom { .. });
+            let option = ui_kit::list_picker(ui, "custom", tr!("ui.graphics_custom"), custom);
+            crate::scenario::publish_target("drawing:settings:paper:custom", option.rect);
+            if option.clicked() {
+                if !custom {
+                    // The same paper to start from: its sides are then typed below.
+                    new_size = sheet.sheet.size_mm().ok().map(|size| SheetSize::Custom { sides_mm: [size.x.min(size.y), size.x.max(size.y)] });
+                }
+                ui.close();
             }
         })
     });
     crate::scenario::publish_target("drawing:settings:paper", picker.rect);
     if let Some(size) = new_size {
-        change_sheet(app, sheet.id, "size", json!(SheetSize::Standard(size)));
+        change_sheet(app, sheet.id, "size", json!(size));
     }
+    custom_paper_fields(app, ui, sheet);
     let mut orientation = usize::from(sheet.sheet.orientation == Orientation::Portrait);
     let changed = ui_kit::row(ui, tr!("ui.drawing_panel.orientation"), |ui| {
         ui_kit::segmented(
@@ -1604,19 +1678,29 @@ fn sheet_fields(app: &mut SolveApp, ui: &mut egui::Ui, sheet: &Sheet) {
     sheet_scale_field(app, ui, sheet);
     next_sheet_section(ui, "ui.drawing_panel.border_title");
     paper_border(ui, Some(sheet.sheet), sheet.border.as_ref());
+    if let Some(border) = &sheet.border {
+        let mut filing = border.filing_margin;
+        let check = ui_kit::checkbox(ui, tr!("ui.drawing_panel.filing_margin"), &mut filing);
+        crate::scenario::publish_target("drawing:settings:filing_margin", check.rect);
+        if check.changed() {
+            change_sheet(app, sheet.id, "filing_margin", json!(filing));
+        }
+    }
+    let tcvn = "TCVN";
     let built_in = tr!("ui.drawing_panel.built_in");
     let none = tr!("ui.drawing_panel.none");
     let compact = tr!("ui.drawing_panel.compact");
     let current = match sheet.title_block.as_ref() {
         Some(block) if *block == *STANDARD_TITLE_BLOCK => built_in,
         Some(block) if *block == *COMPACT_TITLE_BLOCK => compact,
+        Some(block) if *block == *TCVN_TITLE_BLOCK => tcvn,
         Some(_) => tr!("ui.graphics_custom"),
         None => none,
     };
     let mut replacement = None;
     ui_kit::row(ui, tr!("ui.drawing_panel.title_block"), |ui| {
         ui_kit::dropdown_menu(ui, "drawing_sheet_title_block", current, |ui| {
-            for (label, value) in [(built_in, json!("built-in")), (compact, json!("compact")), (none, Value::Null)] {
+            for (label, value) in [(built_in, json!("built-in")), (tcvn, json!("tcvn")), (compact, json!("compact")), (none, Value::Null)] {
                 if ui_kit::list_picker(ui, label, label, current == label).clicked() {
                     if current != label {
                         replacement = Some(value);

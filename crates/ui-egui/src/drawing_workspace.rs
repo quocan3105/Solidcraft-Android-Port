@@ -34,6 +34,7 @@ pub(crate) mod revision_tag;
 pub(crate) mod section;
 pub(crate) mod table_window;
 mod templates;
+mod title_block_form;
 mod view_bodies;
 
 use panels::Tool;
@@ -79,6 +80,7 @@ pub struct State {
     add_sheet: Option<panels::AddSheet>,
     drawing_settings: Option<drawing_settings::Settings>,
     apply_template: Option<templates::ApplyTemplate>,
+    title_block_form: Option<title_block_form::Form>,
     rename_sheet: Option<u64>,
     /// The view whose Edit View opens with its Name field ready to type in (#24734).
     rename_view: Option<u64>,
@@ -158,6 +160,7 @@ pub fn enter(app: &mut SolveApp, drawing: bool) -> Result<(), String> {
         app.drawing_workspace.selection_seen = None;
         app.drawing_workspace.add_sheet = None;
         app.drawing_workspace.drawing_settings = None;
+        app.drawing_workspace.title_block_form = None;
         app.drawing_workspace.apply_template = None;
         app.drawing_workspace.rename_sheet = None;
         app.drawing_workspace.rename_view = None;
@@ -1606,6 +1609,7 @@ pub(crate) fn show_add_sheet(app: &mut SolveApp, ctx: &egui::Context) {
     table_window::show(app, ctx);
     drawing_settings::show(app, ctx);
     templates::show(app, ctx);
+    title_block_form::show(app, ctx);
     if app
         .drawing_workspace
         .add_sheet
@@ -5112,11 +5116,16 @@ mod tests {
             name: Some("BanVe_Test".into()),
             scale: Some("1:2".into()),
             dpi: Some("240".into()),
+            sides: [None, Some("500".into())],
         };
         h.app.drawing_workspace.settings_open = true;
+        h.app
+            .run("drawing.sheet.set", json!({"sheet": solidcraft_engine::doc::ids::encode(sheet_id), "size": {"custom": {"sides_mm": [297, 420]}}}))
+            .unwrap();
         close_panel(&mut h.app);
         let sheet = h.app.session.drawing("drawing.inspect").unwrap().sheets[0].clone();
         assert_eq!(sheet.name, "BanVe_Test");
+        assert_eq!(sheet.sheet.size, solidcraft_engine::geom::drawing_sheet::SheetSize::Custom { sides_mm: [297.0, 500.0] });
         assert_eq!(sheet.scale, Some("1:2".parse::<solidcraft_engine::geom::drawing_view::Scale>().unwrap()));
         assert!((sheet.dpi - 240.0).abs() < 1e-6);
         assert_eq!(h.app.drawing_workspace.sheet_settings_draft, super::panels::SheetSettingsDraft::default());
@@ -5173,6 +5182,35 @@ mod tests {
             drawing.resolve_view(base).unwrap().visual_style.value
         };
         assert_eq!(after, VisualStyle::VisibleHidden, "Finish flushes the edited fields to the parent");
+    }
+
+    /// The standard choice on the first sheet's screen moves both template preferences to the same
+    /// size made to TCVN and back, and a new drawing then is TCVN's: first angle whatever the
+    /// projection preference says, with the filing margin. A template file of your own is left alone.
+    #[test]
+    fn the_tcvn_standard_choice_sets_both_templates() {
+        use serde_json::json;
+        use solidcraft_engine::geom::cell::Projection;
+
+        let mut h = Harness::new();
+        h.app.preferences.workspace_follows_view = false;
+        h.app.home.open = false;
+        assert_eq!(super::first_sheet::standard(&h.app.preferences), Some(false));
+        super::first_sheet::set_standard(&mut h.app, true);
+        let chosen = |h: &Harness| (h.app.preferences.part_drawing_template.clone(), h.app.preferences.assembly_drawing_template.clone());
+        assert_eq!(chosen(&h), ("tcvn-a3-part".to_string(), "tcvn-a2-assembly".to_string()));
+        assert_eq!(super::first_sheet::standard(&h.app.preferences), Some(true));
+        h.app.preferences.default_projection = Projection::Third;
+        h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
+        h.app.run("drawing.create", json!({})).unwrap();
+        let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+        assert_eq!((drawing.projection, drawing.language.as_str(), drawing.drafting_profile().id.as_str()), (Projection::First, "vi", "tcvn_7583_1"));
+        assert!(drawing.sheets[0].border.as_ref().is_some_and(|border| border.filing_margin));
+        super::first_sheet::set_standard(&mut h.app, false);
+        assert_eq!(chosen(&h), ("iso-a3-part".to_string(), "iso-a2-assembly".to_string()));
+        h.app.preferences.part_drawing_template = "/a/mine.scdwgt".into();
+        super::first_sheet::set_standard(&mut h.app, true);
+        assert_eq!(chosen(&h), ("/a/mine.scdwgt".to_string(), "tcvn-a2-assembly".to_string()));
     }
 
     #[test]

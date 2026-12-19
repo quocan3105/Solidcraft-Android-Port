@@ -216,7 +216,10 @@ impl ExportLines {
     /// The writers' lines: each kind in SolidCraft's colour or the one `chosen` for it, or black.
     pub fn with(self, chosen: LineColours) -> solidcraft_io::paper::Lines {
         match self {
-            ExportLines::Kinds => solidcraft_io::paper::Lines::Kinds(solidcraft_io::paper::SheetLines::LIGHT.with(chosen.all())),
+            ExportLines::Kinds => {
+                let set = solidcraft_io::paper::SheetLines::LIGHT.with(chosen.all());
+                solidcraft_io::paper::Lines::Kinds(solidcraft_io::paper::SheetLines { visible: chosen.visible, ..set })
+            }
             ExportLines::Black => solidcraft_io::paper::Lines::Black,
         }
     }
@@ -240,10 +243,13 @@ pub struct LineColours {
     /// The words and numbers of dimensions, notes and balloons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<[u8; 3]>,
+    /// A view's visible lines: its outlines, edges and hatching (black when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<[u8; 3]>,
 }
 
 impl LineColours {
-    /// Hidden, centre, line and text, in `SheetLines::all`'s order.
+    /// Hidden, centre, line and text, in `SheetLines::all`'s order; `visible` goes beside them.
     pub fn all(self) -> [Option<[u8; 3]>; 4] {
         [self.hidden, self.centre, self.line, self.text]
     }

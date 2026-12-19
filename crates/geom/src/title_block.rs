@@ -223,6 +223,45 @@ pub fn compact_block() -> TitleBlock {
     block
 }
 
+/// The built-in block with its labels in Vietnamese, for a drawing made to TCVN: the same cells in
+/// the same places, as TCVN 3821:2008 takes ISO 7200:2004's fields. The cells keep their names, so
+/// a text typed over one stays when a sheet changes between the two.
+// SolidCraft Android port: the TCVN title block
+pub fn tcvn_block() -> TitleBlock {
+    let mut block = default_block();
+    for cell in &mut block.cells {
+        if let Some(label) = &mut cell.label
+            && let Some((_, text)) = TCVN_LABELS.iter().find(|(name, _)| *name == cell.name)
+        {
+            label.text = (*text).into();
+        }
+    }
+    block
+}
+
+/// The Vietnamese label of each cell of the built-in block.
+const TCVN_LABELS: &[(&str, &str)] = &[
+    ("title", "Tên gọi"),
+    ("identification_number", "Số bản vẽ"),
+    ("created_by", "Người vẽ"),
+    ("approved_by", "Người duyệt"),
+    ("date_of_issue", "Ngày phát hành"),
+    ("sheet", "Tờ số"),
+    ("material", "Vật liệu"),
+    ("finish", "Xử lý bề mặt"),
+    ("mass", "Khối lượng"),
+    ("legal_owner", "Chủ sở hữu hợp pháp"),
+    ("general_tolerances", "Dung sai chung"),
+    ("projection", "Phép chiếu"),
+    ("scale", "Tỉ lệ"),
+    ("document_type", "Loại tài liệu"),
+    ("document_status", "Trạng thái"),
+    ("language", "Ng.ngữ"),
+    ("revision", "Sửa đổi"),
+    ("units", "Đơn vị đo"),
+    ("department", "Bộ phận"),
+];
+
 /// The compact block's height: the top of its twelve cells.
 const COMPACT_HEIGHT_MM: f64 = 49.0;
 

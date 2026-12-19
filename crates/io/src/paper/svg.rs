@@ -59,7 +59,7 @@ pub fn paper_svg_on(
     let on = scene.on_grid(NANOMETRES.grid()?).map_err(|e| IoError::Invalid(e.to_string()))?;
     let ink = paper.map_or_else(|| "#000".to_string(), |_| hex(PaperColour::INK));
     // Each role's colour, the ink's as `None` so the root's stroke and fill stand for it.
-    let colours: Option<[String; 4]> = lines.on_white().filter(|_| paper.is_none()).map(|all| all.map(hex));
+    let colours: Option<[String; 5]> = lines.on_white().filter(|_| paper.is_none()).map(|all| all.map(hex));
     let mut w = Writer { out: String::new(), height: on.size.y, clips: 0, ink: ink.clone() };
     let (width, height) = (number(on.size.x), number(on.size.y));
     w.out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -77,6 +77,8 @@ pub fn paper_svg_on(
         for item in &group.items {
             let colour = colours.as_ref().and_then(|c| match line_role(group.kind, item.into()) {
                 LineRole::Ink => None,
+                // Black visible lines are the root's black, as they were before they could be chosen.
+                LineRole::Visible if matches!(lines, Lines::Kinds(set) if set.visible.is_none()) => None,
                 role => Some(role.colour("", c.each_ref().map(String::as_str))),
             });
             match item {

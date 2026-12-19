@@ -139,11 +139,11 @@ fn an_empty_sheet_is_all_paper() {
 /// datum feature symbols too), centre marks and lines centre, the rest the ink.
 #[test]
 fn every_kind_of_mark_has_its_line_role() {
-    use LineRole::{Centre, Hidden, Ink, Line, Text};
+    use LineRole::{Centre, Hidden, Ink, Line, Text, Visible};
     let solid = Shape::Stroke { dashes: None };
     let (two, four, six) = (Shape::Stroke { dashes: Some(2) }, Shape::Stroke { dashes: Some(4) }, Shape::Stroke { dashes: Some(6) });
     for (kind, roles) in [
-        (ObjectKind::View, [Ink, Hidden, Centre, Centre, Ink, Ink, Ink]),
+        (ObjectKind::View, [Visible, Hidden, Centre, Centre, Ink, Ink, Ink]),
         (ObjectKind::Dimension, [Line, Line, Line, Line, Line, Text, Ink]),
         (ObjectKind::Note, [Line, Line, Line, Line, Line, Text, Ink]),
         (ObjectKind::Balloon, [Line, Line, Line, Line, Line, Text, Ink]),
@@ -238,6 +238,26 @@ fn a_white_svg_draws_a_chosen_colour_for_its_kind() {
     assert!(paths[1].contains(&format!("stroke=\"{}\"", upper(mine))), "the hidden line: {}", paths[1]);
     assert!(!svg.contains(&upper(SheetLines::LIGHT.hidden)), "{svg}");
     assert!(paths[2].contains(&format!("stroke=\"{}\"", upper(SheetLines::LIGHT.centre))), "the centre line keeps ours: {}", paths[2]);
+}
+
+/// Visible lines take the colour chosen for them, in an SVG and an RGB PNG, and nothing else does;
+/// with none chosen they stay the ink.
+#[test]
+fn visible_lines_take_a_chosen_colour() {
+    let scene = kinds();
+    let mine = [0x12, 0x34, 0x56];
+    let chosen = Lines::Kinds(SheetLines { visible: Some(mine), ..SheetLines::LIGHT });
+    let svg = |lines| String::from_utf8(paper_svg_on(&scene.prepare().unwrap(), None, lines, &Provider::default(), 254.0).unwrap().0).unwrap();
+    let written = svg(chosen);
+    let paths: Vec<&str> = written.lines().filter(|l| l.starts_with("<path")).collect();
+    assert!(paths[0].contains(&format!("stroke=\"{}\"", upper(mine))), "the visible line: {}", paths[0]);
+    assert_eq!(written.matches(&upper(mine)).count(), 1, "and only it: {written}");
+    assert!(!svg(Lines::Kinds(SheetLines::LIGHT)).contains(&upper(mine)));
+    let mut out = Vec::new();
+    let options = PngOptions { dpi: 254.0, colour: PngColour::Rgb };
+    paper_png_with(&scene.prepare().unwrap(), options, chosen, &Provider::default(), &mut out).unwrap();
+    // The visible line at y = 9 mm (row 10), x = 10 mm (column 100).
+    assert_eq!(read(&out).at(100, 10), mine);
 }
 
 /// A blue paper is one ink whatever the lines ask: everything in white, as a real blueprint.

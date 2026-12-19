@@ -214,15 +214,45 @@
     },
     {
       "name": "2D Drawings (ISO/TCVN)",
-      "why": "New 2D drawings default to ISO/TCVN first-angle projection with visible and hidden lines and automatic centre marks on standard views, and sheet settings and base view placement choices survive panel close in the Android port",
+      "why": "New 2D drawings default to ISO/TCVN first-angle projection with visible and hidden lines and automatic centre marks on standard views, and sheet settings and base view placement choices survive panel close in the Android port. Drawings can be made to TCVN (templates, Vietnamese title block, filing margin, TCVN 7583-1 numbers), visible lines have a colour of their own, a PNG can be in colour at a chosen resolution, the title block is filled in one form, a sheet takes any paper size, and the section tool draws offset sections",
       "files": [
         "crates/ui-egui/src/drawing_workspace.rs",
         "crates/ui-egui/src/drawing_workspace/panels.rs",
         "crates/ui-egui/src/drawing_workspace/placement.rs",
-        "crates/ui-egui/src/drawing_workspace/first_sheet.rs"
+        "crates/ui-egui/src/drawing_workspace/first_sheet.rs",
+        "crates/color/src/sheet_lines.rs",
+        "crates/geom/src/title_block.rs",
+        "crates/doc/src/drafting_profile.rs",
+        "crates/doc/src/drafting_profile_tests.rs",
+        "crates/doc/src/drawing.rs",
+        "crates/doc/src/drawing/template.rs",
+        "crates/doc/src/drawing/template_tests.rs",
+        "crates/io/src/paper.rs",
+        "crates/io/src/paper/pdf.rs",
+        "crates/io/src/paper/svg.rs",
+        "crates/io/src/paper_tests.rs",
+        "crates/engine/src/cmd/drawing.rs",
+        "crates/engine/src/cmd/drawing_tests.rs",
+        "crates/engine/src/cmd/drawing_export.rs",
+        "crates/engine/src/cmd/drawing_export_tests.rs",
+        "crates/engine/src/cmd/drawing_sheet.rs",
+        "crates/engine/src/cmd/drawing_sheet_tests.rs",
+        "crates/engine/src/drawing_view_lines.rs",
+        "crates/engine/src/schema/drawing_export.rs",
+        "crates/engine/src/schema/drawing_sheet.rs",
+        "crates/engine/tests/unit/schema/drawing_sheet_tests.rs",
+        "crates/ui-egui/src/drawing_sheet_page.rs",
+        "crates/ui-egui/src/drawing_sheet_page_tests.rs",
+        "crates/ui-egui/src/drawing_workspace/drawing_settings.rs",
+        "crates/ui-egui/src/drawing_workspace/export.rs",
+        "crates/ui-egui/src/drawing_workspace/section.rs",
+        "crates/ui-egui/src/prefs/fields/design.rs"
       ],
       "tests": [
-        "solidcraft-ui-egui --lib sheet_settings_draft_flushes_on_close_panel base_view_finish_remembers_defaults_and_flushes_parent android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks"
+        "solidcraft-ui-egui --lib sheet_settings_draft_flushes_on_close_panel base_view_finish_remembers_defaults_and_flushes_parent android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks title_block_form_fills_the_cells_in_one_undo_step the_tcvn_standard_choice_sets_both_templates visible_lines_take_your_colour each_choice_names_its_sheets_and_format an_offset_section_steps_square_and_is_finished_in_the_panel",
+        "solidcraft-doc --lib drawing::template drafting_profile",
+        "solidcraft-io --lib visible_lines_take_a_chosen_colour",
+        "solidcraft-engine --lib a_drawing_starts_from_a_template a_sheet_takes_tcvns_filing_margin_and_title_block every_built_in_word_fits_its_cell"
       ],
       "markers": [
         {
@@ -238,6 +268,61 @@
         {
           "file": "crates/ui-egui/src/drawing_workspace/first_sheet.rs",
           "pattern": "SolidCraft Android port: default new 2D drawings to ISO/TCVN first-angle projection with hidden lines and centre marks",
+          "count": 1
+        },
+        {
+          "file": "crates/geom/src/title_block.rs",
+          "pattern": "SolidCraft Android port: the TCVN title block",
+          "count": 1
+        },
+        {
+          "file": "crates/doc/src/drafting_profile.rs",
+          "pattern": "SolidCraft Android port: TCVN 7583-1:2006",
+          "count": 1
+        },
+        {
+          "file": "crates/doc/src/drawing/template.rs",
+          "pattern": "SolidCraft Android port: the TCVN templates",
+          "count": 1
+        },
+        {
+          "file": "crates/engine/src/cmd/drawing_sheet.rs",
+          "pattern": "SolidCraft Android port: the filing margin TCVN 7285",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/panels.rs",
+          "pattern": "SolidCraft Android port: the TCVN title block, filing margin, custom paper and line colours in Sheet Settings",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/first_sheet.rs",
+          "pattern": "SolidCraft Android port: the ISO or TCVN standard of new drawings",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/drawing_settings.rs",
+          "pattern": "SolidCraft Android port: the standard its dimensions are written to",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/export.rs",
+          "pattern": "SolidCraft Android port: a PNG",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_workspace/section.rs",
+          "pattern": "SolidCraft Android port: offset sections",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/drawing_sheet_page.rs",
+          "pattern": "SolidCraft Android port: a colour of its own for visible lines",
+          "count": 1
+        },
+        {
+          "file": "crates/ui-egui/src/prefs.rs",
+          "pattern": "SolidCraft Android port: a TCVN template keeps the first angle",
           "count": 1
         }
       ]

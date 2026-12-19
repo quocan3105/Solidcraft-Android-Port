@@ -5,6 +5,7 @@ until the next upstream release (0.24.0a, then 0.24.0b…). APKs:
 [releases](https://github.com/deveshrai/Solidcraft-Android-Port/releases). What is still wrong or
 missing: [android-known-issues.md](android-known-issues.md).
 
+- [0.68.0b](#0680b): drawings to TCVN, a color for visible lines, color PNGs, the title block filled in one form, any paper size, offset sections
 - [0.68.0a](#0680a): upstream 0.65 to 0.68.0; setups for nine kinds of AI agent, a thermometer in the view, a fairer OpenGL ES fallback that draws the model on Adreno
 - [0.64.0a](#0640a): upstream 0.64.0 (center lines in drawings, welds over gaps and holes, Onshape assemblies from STEP); a hovering pen highlights and its button works above the screen; the OPPO pen's button (#12)
 - [0.63.0a](#0630a): upstream 0.60.1 to 0.63.0 (parts lists in drawings, fast big assemblies, fillets that keep the edge); a pen's barrel button opens the menu and the pen wheel (#5, #12)
@@ -34,6 +35,26 @@ missing: [android-known-issues.md](android-known-issues.md).
 - [0.23.0a](#0230a): gears, upstream 0.23.0
 - [0.22.0a](#0220a): helical B-rep threads, upstream 0.22.0
 - [0.21.0a](#0210a): the first lettered release, upstream 0.21.0
+
+## 0.68.0b
+
+**Drawings to TCVN.** Choose ISO or TCVN where a new drawing starts. A TCVN drawing has the first
+angle, a 20 mm filing margin, A4 upright and the larger sizes flat (TCVN 7285:2003), a Vietnamese title block
+(TCVN 3821:2008) and numbers with a decimal comma (TCVN 7583-1:2006). An existing drawing takes them
+one by one: **Standard** in Drawing Settings, the title block and the filing margin in Sheet Settings.
+These follow the ISO standards the TCVN ones adopt; nobody has certified them.
+
+**Title block.** **Fill in title block…** in Sheet Settings lists every field in one form, and Apply is
+one undo step.
+
+**Line colors.** Visible lines have a color of their own, beside hidden lines, center lines,
+dimension lines and text. All five are in Sheet Settings as well as in Preferences.
+
+**PNG.** An exported picture can keep the line colors, at 150, 300, 600 or 1200 dpi.
+
+**Paper.** A sheet takes any size, typed in Sheet Settings under **Custom**.
+
+**Sections.** Section View draws offset (stepped) sections beside full and half ones.
 
 ## 0.68.0a
 

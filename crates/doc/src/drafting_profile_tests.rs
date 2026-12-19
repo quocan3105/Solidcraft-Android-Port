@@ -39,7 +39,7 @@ fn refused(p: &DraftingProfile, fragment: &str) {
 fn the_built_ins_write_their_numbers_their_own_way() {
     let library = DraftingProfile::library();
     let ids: Vec<&str> = library.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["iso_decimal_point", "iso_129_1", "asme_y14_5"]);
+    assert_eq!(ids, ["iso_decimal_point", "iso_129_1", "asme_y14_5", "tcvn_7583_1"]);
     assert_eq!(library[0], DraftingProfile::default());
     for p in &library {
         p.validate().unwrap();
@@ -49,6 +49,7 @@ fn the_built_ins_write_their_numbers_their_own_way() {
     assert_eq!(dimension(&DraftingProfile::default(), 1), "40.00 ±0.05");
     assert_eq!(dimension(&DraftingProfile::default(), 4), "4× Ø40.00 ±0.05");
     assert_eq!(dimension(&profile("iso_129_1"), 1), "40,00 ±0,05");
+    assert_eq!(dimension(&profile("tcvn_7583_1"), 4), "4× Ø40,00 ±0,05", "TCVN writes as ISO 129-1 does");
     for p in &library {
         assert_eq!((p.length_decimals, p.angle_decimals, p.tolerance_decimals), (2, 2, 2), "{}", p.id);
     }
