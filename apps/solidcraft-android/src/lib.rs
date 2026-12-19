@@ -218,7 +218,7 @@ mod android {
             // input (a browser also sends the pen as a mouse), and here the touches are all egui
             // has of the pen; kept, a pen still turns the view as a finger does.
             self.pointers.steady_hover(&mut raw.events);
-            self.app.raw_input_hook_with_pointers(ctx, raw, self.pointers.take());
+            self.app.raw_input_hook_with_input(ctx, raw, self.pointers.take());
         }
         /// Every pointer event goes to the raw input stream, with what Android said about its
         /// pointer (the patched winit, while it delivers the event); painting stays eframe's call.

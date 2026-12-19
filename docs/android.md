@@ -224,26 +224,21 @@ eraser, touch; `docs/input-sources.md`), and its pen handling reads it: the pen 
 right-click opens, and a pen's taps and strokes. The web app fills it from the browser's pointer
 events. The Android app fills it in `src/pointers.rs` from every window event
 (`App::repaint_on_window_event`) and winit's `pointer_details`, as the desktop's
-`winit_pointers.rs` does, and hands it over before each frame with the desktop's hook
-(`raw_input_hook_with_pointers`):
+`winit_pointers.rs` does, and hands it over before each frame with the hook the web and desktop
+apps use too (`raw_input_hook_with_input`, the desktop since upstream 0.68):
 
 - a stylus is a pen, its eraser end the eraser, with the tip's contact, the barrel buttons (the
   web's right and middle bits), the pressure while it touches, and its angle where the pen
   reports one (altitude from Android's tilt, azimuth from its orientation);
-- the pen's touches are named a pen's, so with a tool or a dialog open the pen draws and picks
-  and doesn't turn the view; with nothing open it still orbits as a finger does;
+- the pen's touches are named a pen's and leave egui's input, so the pen draws, picks and
+  box-selects and doesn't turn the view; fingers do that;
+- Settings › Pen's Pencil mode and button jobs apply;
 - fingers and the mouse are what they were.
 
-Not the web's hook (`raw_input_hook_with_input`): it takes a pen's touches out of egui's input,
-since a browser sends the pen as a mouse too, and on Android those touches are all egui has of
-the pen, so a pen would box-select where it turns the view now. The web's hook is also where
-Settings › Pen's button jobs apply, so on Android a pen's buttons do what winit makes of them:
-the first barrel button right-clicks, the second middle-clicks.
-
-The app takes two of the web hook's pen steps itself:
+Two pen steps make a real pen's taps work:
 
 - **A pen tap's room.** A bare tip's press gets 12 points to slide and still click
-  (`SolveApp::pen_tap_room`, which both hooks call), as on the web. A real pen's tap slides a few
+  (`SolveApp::pen_tap_room`). A real pen's tap slides a few
   points (an S Pen's up to 27 px on a Galaxy Tab); with egui's 6 most taps in the Line tool were drags.
 - **A steady hover.** While a pen is above the screen, its button held or not, egui's pointer
   follows it only once it has gone 4 points (`AndroidPointers::steady_hover`): a hand's tremble
