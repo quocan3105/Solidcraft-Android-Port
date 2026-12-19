@@ -15,6 +15,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # The port's release of this SolidCraft version (1 = a, 2 = b): the APK's version and the app's label.
+  PORT_REVISION: "2"
 
 jobs:
   build-apk:
@@ -107,7 +109,9 @@ jobs:
       - name: Build stripped libsolidcraft_android.so (arm64-v8a release)
         run: |
           VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
-          export SOLIDCRAFT_PORT_VERSION="${VERSION}a"
+          LETTERS=abcdefghijklmnopqrstuvwxyz
+          export SOLIDCRAFT_PORT_VERSION="${VERSION}${LETTERS:PORT_REVISION-1:1}"
+          echo "version shown in the app: $SOLIDCRAFT_PORT_VERSION"
           cargo ndk --platform 26 -t arm64-v8a \
             -o apps/solidcraft-android/android/app/src/main/jniLibs \
             build -p solidcraft-android --lib --release
@@ -119,7 +123,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease -x cargoNdk \
             -Psolidcraft.abis=arm64-v8a \
-            -Psolidcraft.portRevision=2 \
+            -Psolidcraft.portRevision="$PORT_REVISION" \
             -Psolidcraft.ndkVersion=28.2.13676358
 
       - name: Verify APK output & size
