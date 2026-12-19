@@ -1766,8 +1766,11 @@ fn cloud_drops(f: vec4<f32>, v: vec3<f32>) -> bool {
 fn filtered_out(i: CIn) -> bool {
     let has = u32(round(i.rgb.a * 255.0));
     let values = array<vec3<f32>, 4>(i.f0, i.f1, i.f2, i.f3);
+    // SolidCraft Android port: indexed as a copy. Adreno's OpenGL ES driver (a 730's, in wgpu's
+    // robust context) links no vertex shader that indexes the uniform itself by `k` here.
+    var filters = cloud.filters;
     for (var k = 0u; k < 4u; k++) {
-        if (((has >> k) & 1u) != 0u && cloud_drops(cloud.filters[k], values[k])) { return true; }
+        if (((has >> k) & 1u) != 0u && cloud_drops(filters[k], values[k])) { return true; }
     }
     return false;
 }

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use solidcore_par::{Pool, STACK};
+use solidcraft_ui_egui::device_heat::{DeviceHeat, HeatLevel};
 
 /// Drop from 120Hz to 60Hz after this much idle time without touch/pen/animation activity.
 const IDLE_REFRESH_DELAY: Duration = Duration::from_millis(1500);
@@ -46,6 +47,25 @@ impl ThermalTier {
             Self::Cool => half.min(4),
             Self::Warm => half.min(3),
             Self::Hot => 2,
+        }
+    }
+
+    /// The most frames a second the screen draws in this state (the display's own maximum, 120 on
+    /// the Tab S8, when cool).
+    pub fn refresh_cap_hz(self) -> u32 {
+        match self {
+            Self::Cool => 120,
+            Self::Warm => 60,
+            Self::Hot => 48,
+        }
+    }
+
+    /// The level the view's thermometer shows.
+    pub fn level(self) -> HeatLevel {
+        match self {
+            Self::Cool => HeatLevel::Normal,
+            Self::Warm => HeatLevel::Warm,
+            Self::Hot => HeatLevel::Hot,
         }
     }
 
@@ -165,6 +185,13 @@ impl ThermalGovernor {
         THERMAL_POOL.set_max_threads(next.worker_threads(self.total_cores));
     }
 
+    /// Tell the view's thermometer (`device_heat`) the level and what is slowed down at it.
+    pub fn describe(&self, heat: &mut DeviceHeat) {
+        heat.level = self.tier.level();
+        heat.refresh_hz = self.tier.refresh_cap_hz();
+        heat.threads = self.tier.worker_threads(self.total_cores);
+    }
+
     /// Returns `Some(fps)` only when the target refresh rate changes (`0.0` = adaptive 120Hz max).
     pub fn target_refresh_hz(&mut self, active_now: bool) -> Option<f32> {
         if active_now {
@@ -178,8 +205,7 @@ impl ThermalGovernor {
                     0.0
                 }
             }
-            ThermalTier::Warm => 60.0,
-            ThermalTier::Hot => 48.0,
+            tier => tier.refresh_cap_hz() as f32,
         };
         if self.last_refresh_hz == Some(target) {
             None
@@ -218,6 +244,18 @@ mod tests {
         assert_eq!(gov.target_refresh_hz(true), None, "warm stays capped at 60Hz even when active");
         gov.set_status(3);
         assert_eq!(gov.target_refresh_hz(true), Some(48.0));
+    }
+
+    #[test]
+    fn the_thermometer_says_the_tier_and_what_it_limits() {
+        let mut gov = ThermalGovernor { total_cores: 8, ..Default::default() };
+        let mut heat = DeviceHeat { battery_tenths: Some(301), ..Default::default() };
+        for (status, level, hz, threads) in [(0, HeatLevel::Normal, 120, 4), (2, HeatLevel::Warm, 60, 3), (4, HeatLevel::Hot, 48, 2)] {
+            gov.set_status(status);
+            gov.describe(&mut heat);
+            assert_eq!((heat.level, heat.refresh_hz, heat.threads), (level, hz, threads));
+        }
+        assert_eq!(heat.battery_tenths, Some(301), "the battery's temperature is told apart");
     }
 
     #[test]

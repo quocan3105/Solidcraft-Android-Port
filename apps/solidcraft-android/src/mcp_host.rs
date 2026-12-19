@@ -14,7 +14,7 @@ use solidcraft_ui_egui::SolveApp;
 use solidcraft_ui_egui::prefs::mcp_server::{McpServerPage, McpServerSettings};
 use solidcraft_ui_text::{format, tr};
 
-use crate::mcp_http::{Endpoint, MakeServer, Ready, agent_scope, lan_address, new_token};
+use crate::mcp_http::{Endpoint, MakeServer, Ready, agent_scope, lan_address, new_token, server_options};
 
 /// Where the settings are kept in eframe's storage.
 pub const STORAGE_KEY: &str = "android_mcp_server";
@@ -27,6 +27,8 @@ struct Wanted {
     network: bool,
     port: u16,
     token: String,
+    /// List every tool, not only the core ones (a session keeps the list it was given).
+    all_tools: bool,
 }
 
 pub struct McpHost {
@@ -74,8 +76,12 @@ impl McpHost {
                 None => log::error!("mcp: no random token"),
             }
         }
-        let wanted =
-            page.settings.enabled.then(|| Wanted { network: page.settings.network, port: page.settings.port, token: page.settings.token.clone() });
+        let wanted = page.settings.enabled.then(|| Wanted {
+            network: page.settings.network,
+            port: page.settings.port,
+            token: page.settings.token.clone(),
+            all_tools: page.settings.all_tools,
+        });
         if self.endpoint.as_ref().map(|(_, w)| w) != wanted.as_ref() {
             if let Some((mut endpoint, _)) = self.endpoint.take() {
                 endpoint.stop();
@@ -149,9 +155,10 @@ impl McpHost {
             }
         };
         let folder = self.folder.clone();
+        let options = server_options(w.all_tools);
         let make: MakeServer = std::sync::Arc::new(move || {
             let remote = solidcraft_mcp::Remote::new(&format!("127.0.0.1:{control_port}"), None);
-            solidcraft_mcp::Server::new(Box::new(remote)).with_path_scope(Some(agent_scope(folder.clone())))
+            solidcraft_mcp::Server::new(Box::new(remote)).with_options(options).with_path_scope(Some(agent_scope(folder.clone())))
         });
         let ip = if w.network { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
         Endpoint::start(SocketAddr::from((ip, w.port)), w.token.clone(), make, (self.on_screen)()).map_err(|e| {

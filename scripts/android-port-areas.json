@@ -123,17 +123,23 @@
     },
     {
       "name": "OpenGL ES",
-      "why": "The viewport shader compiles on OpenGL ES (the fallback for GPUs whose Vulkan fails, port issue #4): no `invariant` on a fragment input, which naga writes and GLES refuses. Upstream 0.58 fixed it for OpenGL (gl_shader.rs); the port's test checks GLSL ES 3.00, which upstream's doesn't",
+      "why": "The viewport shader compiles on OpenGL ES (the fallback for GPUs whose Vulkan fails, port issue #4): no `invariant` on a fragment input, which naga writes and GLES refuses. Upstream 0.58 fixed it for OpenGL (gl_shader.rs); the port's test checks GLSL ES 3.00, which upstream's doesn't. No point cloud vertex shader indexes the uniform filters by a variable, which Adreno's OpenGL ES driver does not link",
       "files": [
-        "crates/viewport-gpu/src/view.rs"
+        "crates/viewport-gpu/src/view.rs",
+        "crates/viewport-gpu/shaders/viewport.wgsl"
       ],
       "tests": [
-        "solidcraft-viewport-gpu --lib the_gl_viewport_shader_has_no_invariant_fragment_input opengl_fragment_shaders_omit_invariant_frag_coord shader_is_valid"
+        "solidcraft-viewport-gpu --lib the_gl_viewport_shader_has_no_invariant_fragment_input opengl_fragment_shaders_omit_invariant_frag_coord shader_is_valid the_gl_vertex_shaders_index_a_copy_of_the_cloud_filters"
       ],
       "markers": [
         {
           "file": "crates/viewport-gpu/src/view.rs",
           "pattern": "SolidCraft Android port: the viewport shader as OpenGL ES 3.0 gets it",
+          "count": 1
+        },
+        {
+          "file": "crates/viewport-gpu/shaders/viewport.wgsl",
+          "pattern": "SolidCraft Android port: indexed as a copy",
           "count": 1
         }
       ]
@@ -232,6 +238,25 @@
         {
           "file": "crates/ui-egui/src/drawing_workspace/first_sheet.rs",
           "pattern": "SolidCraft Android port: default new 2D drawings to ISO/TCVN first-angle projection with hidden lines and centre marks",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "Device temperature",
+      "why": "A thermometer in the view's bottom right corner says how warm the device is and what the app slows down for it (crates/ui-egui/src/device_heat.rs, fed by apps/solidcraft-android/src/thermal.rs and the activity's battery broadcast); the view calls it, so the corner's other overlays keep their places",
+      "files": [
+        "crates/ui-egui/src/lib.rs",
+        "crates/ui-egui/src/viewport.rs"
+      ],
+      "tests": [
+        "solidcraft-ui-egui --lib device_heat",
+        "solidcraft-android --lib thermal::"
+      ],
+      "markers": [
+        {
+          "file": "crates/ui-egui/src/viewport.rs",
+          "pattern": "SolidCraft \\(Android port\\): how warm the device is",
           "count": 1
         }
       ]

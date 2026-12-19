@@ -1,13 +1,17 @@
 package io.solidcraft.android;
 
 import android.app.NativeActivity;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
@@ -61,6 +65,14 @@ public class SolidCraftActivity extends NativeActivity {
     /** A permit for each result posted: waitForResult takes them. */
     private final Semaphore posted = new Semaphore(0);
     private Object thermalListener;
+    /** The battery's temperature as last posted, in whole degrees; posted only when that changes. */
+    private int batteryDegrees = Integer.MIN_VALUE;
+    private final BroadcastReceiver battery = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            noteBattery(intent);
+        }
+    };
     private int lastExclusionWidth = -1;
     private int lastExclusionHeight = -1;
 
@@ -186,11 +198,26 @@ public class SolidCraftActivity extends NativeActivity {
     protected void onStart() {
         super.onStart();
         onScreen = true;
+        // A broadcast only the system sends; it also hands back the last one at once.
+        noteBattery(registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
+    }
+
+    private void noteBattery(Intent intent) {
+        int tenths = intent == null ? Integer.MIN_VALUE : intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+        if (tenths == Integer.MIN_VALUE) {
+            return;
+        }
+        int degrees = Math.round(tenths / 10f);
+        if (degrees != batteryDegrees) {
+            batteryDegrees = degrees;
+            post(new String[] {"battery", String.valueOf(tenths)});
+        }
     }
 
     @Override
     protected void onStop() {
         onScreen = false;
+        unregisterReceiver(battery);
         post(new String[] {"background"});
         super.onStop();
     }

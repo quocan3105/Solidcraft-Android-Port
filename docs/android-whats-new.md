@@ -5,6 +5,7 @@ until the next upstream release (0.24.0a, then 0.24.0b…). APKs:
 [releases](https://github.com/deveshrai/Solidcraft-Android-Port/releases). What is still wrong or
 missing: [android-known-issues.md](android-known-issues.md).
 
+- [0.68.0a](#0680a): upstream 0.65 to 0.68.0; setups for nine kinds of AI agent, a thermometer in the view, a fairer OpenGL ES fallback that draws the model on Adreno
 - [0.64.0a](#0640a): upstream 0.64.0 (center lines in drawings, welds over gaps and holes, Onshape assemblies from STEP); a hovering pen highlights and its button works above the screen; the OPPO pen's button (#12)
 - [0.63.0a](#0630a): upstream 0.60.1 to 0.63.0 (parts lists in drawings, fast big assemblies, fillets that keep the edge); a pen's barrel button opens the menu and the pen wheel (#5, #12)
 - [0.60.0a](#0600a): upstream 0.60.0 (Assemble mode, joints that capture position, faster fillets and shells, Extrude To Next)
@@ -33,6 +34,30 @@ missing: [android-known-issues.md](android-known-issues.md).
 - [0.23.0a](#0230a): gears, upstream 0.23.0
 - [0.22.0a](#0220a): helical B-rep threads, upstream 0.22.0
 - [0.21.0a](#0210a): the first lettered release, upstream 0.21.0
+
+## 0.68.0a
+
+**Upstream 0.65 to 0.68.0**: everything in upstream's
+[release notes](https://github.com/tangency-labs/solidcraft/releases).
+
+**Any AI agent** ([android-mcp.md](android-mcp.md)). Settings › MCP server had a setup for Claude
+Code only. Now you choose your agent (Claude Code, Codex, Gemini CLI, Cursor, VS Code, OpenCode,
+Windsurf, Zed, or another) and copy the command or the text for its settings file, and there are
+sample prompts to start from. The page is in Vietnamese too. The server tells an agent of its core
+tools only, unless you tick **List every tool**; it refuses requests from web pages; and it no
+longer promises notifications it has no way to send.
+
+**How warm the device is.** A small thermometer in the view's bottom right corner shows normal, warm
+or hot, by its filling and marks as well as its colour. Tap it to see what SolidCraft has slowed down
+to let the device cool, and the battery's temperature (the only one Android lets an app read).
+
+**OpenGL ES only when it is needed.** One launch closed before its first frame was enough to move the
+app to OpenGL ES, and it stayed there for good. Now it takes two such launches in a row, and every
+ten launches the default (Vulkan) gets another try. A device an earlier release left on OpenGL ES
+tries Vulkan at its next launch.
+
+**The model on OpenGL ES on Adreno.** The 3D view stayed empty there: Adreno's driver links no
+shader that looks up the point cloud filters as upstream's does. The port's looks them up in a copy.
 
 ## 0.64.0a
 

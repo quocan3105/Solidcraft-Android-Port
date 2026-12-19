@@ -1,11 +1,12 @@
 //! The MCP server on the network (Android port): MCP's "Streamable HTTP" transport, answering
-//! each POST with JSON (no event stream), so Claude Code in Termux, or on a computer on the same
+//! each POST with JSON (no event stream), so an AI agent in Termux, or on a computer on the same
 //! Wi-Fi, can drive the app.
 //!
 //! Each MCP session is upstream's own [`solidcraft_mcp::Server`], made by the host (bridged to
 //! the app's loopback control channel, as `solidcraft-cli mcp` is), so the tools are exactly the
-//! desktop's. This adds only HTTP and a bearer token: every request must carry
-//! `Authorization: Bearer <token>`. Built and tested on every system; only the app runs it.
+//! desktop's. This adds only HTTP and who may ask: every request must carry
+//! `Authorization: Bearer <token>`, and one a web page sent is refused ([`foreign`]). Built and
+//! tested on every system; only the app runs it.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,7 +39,7 @@ pub type Ready = Arc<dyn Fn() -> bool + Send + Sync>;
 const READY_WAIT: Duration = Duration::from_secs(15);
 /// What a tool call that couldn't run says, for the agent to pass on.
 const NOT_ON_SCREEN: &str = "SolidCraft is in the background on the Android device, and Android pauses it there, so this call did \
-not run. Ask the user to bring SolidCraft back on screen (split screen or a pop-up window keeps it running next to Termux), \
+not run. Ask the user to bring SolidCraft back on screen (split screen or a pop-up window keeps it running next to another app), \
 then send the call again.";
 
 /// What the endpoint has done, for the settings page.
@@ -124,6 +125,12 @@ pub fn lan_address() -> Option<IpAddr> {
 /// person opened (android-mcp.md, Files).
 pub fn agent_scope(folder: std::path::PathBuf) -> solidcraft_engine::io::vfs::PathScope {
     solidcraft_mcp::agent_scope_with(None, [folder]).with_follow_open_design(true)
+}
+
+/// How a session's server lists its tools: the core ones, which reach every command, as
+/// `solidcraft-cli mcp` does, or all of them. Either way every tool answers by name.
+pub fn server_options(all_tools: bool) -> solidcraft_mcp::Options {
+    solidcraft_mcp::Options { core_tools: !all_tools, ..Default::default() }
 }
 
 /// A session: its own thread, which owns its MCP server and answers its calls in turn. A long
@@ -237,6 +244,7 @@ fn reason(status: u16) -> &'static str {
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
@@ -314,6 +322,35 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// The host in a `Host` header, or in an `Origin` past its scheme: without the port, and without
+/// an IPv6 address's brackets.
+fn host_of(authority: &str) -> &str {
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    }
+}
+
+fn is_this_device(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Why a request looks like a web page's rather than an agent's, if it does. The server is reached
+/// by address, so a `Host` that is a name is a page whose own name was pointed at this device (DNS
+/// rebinding); and only a browser sends `Origin`, which may be a tool's page on the same machine.
+fn foreign(request: &Request) -> Option<&'static str> {
+    if let Some(host) = request.header("host").map(host_of)
+        && !is_this_device(host)
+        && host.parse::<IpAddr>().is_err()
+    {
+        return Some("reach this server by its IP address or as localhost, not by another name");
+    }
+    let origin = request.header("origin")?;
+    let here =
+        origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")).is_some_and(|o| !o.contains('@') && is_this_device(host_of(o)));
+    (!here).then_some("a web page may not use this server")
+}
+
 /// Where a request goes: answered here, or to a session's thread (its body and session id).
 enum Routed {
     Reply(Reply),
@@ -324,10 +361,14 @@ fn handle(request: &Request, shared: &Shared) -> Routed {
     if !matches!(request.path.trim_end_matches('/'), "/mcp" | "") {
         return Routed::Reply(Reply::error(404, "the MCP endpoint is /mcp"));
     }
+    if let Some(why) = foreign(request) {
+        return Routed::Reply(Reply::error(403, why));
+    }
     let bearer = request.header("authorization").and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")));
     if shared.token.is_empty() || !bearer.is_some_and(|b| same(b.trim(), &shared.token)) {
         shared.activity.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
-        let mut reply = Reply::error(401, "a valid access token is needed: copy the command from SolidCraft's Settings › MCP server again");
+        let mut reply =
+            Reply::error(401, "a valid access token is needed: copy the setup for your agent from SolidCraft's Settings › MCP server again");
         reply.headers.push(("WWW-Authenticate", "Bearer".into()));
         return Routed::Reply(reply);
     }
@@ -387,6 +428,27 @@ fn not_on_screen(message: &serde_json::Value) -> String {
     .to_string()
 }
 
+/// The method of a message that asks to hear when a resource changes. The answer to a POST is all
+/// this endpoint ever sends, so it could never say.
+fn is_subscription(message: &serde_json::Value) -> bool {
+    matches!(message.get("method").and_then(|m| m.as_str()), Some("resources/subscribe" | "resources/unsubscribe"))
+}
+
+fn no_subscriptions(message: &serde_json::Value) -> String {
+    let id = message.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    let error = serde_json::json!({"code": -32601, "message": "this server sends no notifications: read the resource again instead"});
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "error": error}).to_string()
+}
+
+/// The server's answer to `initialize` without the notifications this endpoint can't send.
+fn without_notifications(answer: String) -> String {
+    let Ok(mut reply) = serde_json::from_str::<serde_json::Value>(&answer) else { return answer };
+    let Some(resources) = reply.pointer_mut("/result/capabilities/resources").and_then(|r| r.as_object_mut()) else { return answer };
+    resources.remove("subscribe");
+    resources.insert("listChanged".into(), false.into());
+    reply.to_string()
+}
+
 fn post(request: &Request, session_id: Option<String>, shared: &Shared) -> Routed {
     let Ok(body) = String::from_utf8(request.body.clone()) else { return Routed::Reply(Reply::error(400, "the body is not UTF-8")) };
     let initialize = serde_json::from_str::<serde_json::Value>(&body).is_ok_and(|m| m.get("method").and_then(|m| m.as_str()) == Some("initialize"));
@@ -439,8 +501,15 @@ fn start_session(shared: &Shared) -> Option<Session> {
             let mut server = make();
             for call in rx {
                 let message = serde_json::from_str::<serde_json::Value>(&call.body).unwrap_or_default();
-                let answer =
-                    if reaches_app(&message) && !wait_ready(&ready) { Some(not_on_screen(&message)) } else { server.handle_line(&call.body) };
+                let answer = if is_subscription(&message) {
+                    Some(no_subscriptions(&message))
+                } else if reaches_app(&message) && !wait_ready(&ready) {
+                    Some(not_on_screen(&message))
+                } else if message.get("method").and_then(|m| m.as_str()) == Some("initialize") {
+                    server.handle_line(&call.body).map(without_notifications)
+                } else {
+                    server.handle_line(&call.body)
+                };
                 let mut reply = match answer {
                     Some(json) => Reply::new(200, json),
                     None => Reply::new(202, ""),
@@ -493,7 +562,8 @@ mod tests {
     /// One request; the status, the headers (lower-case names) and the body.
     fn send(port: u16, method: &str, headers: &[(&str, &str)], body: &str) -> (u16, Vec<(String, String)>, String) {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let mut req = format!("{method} /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n", body.len());
+        let host = if headers.iter().any(|(k, _)| *k == "Host") { String::new() } else { format!("Host: 127.0.0.1:{port}\r\n") };
+        let mut req = format!("{method} /mcp HTTP/1.1\r\n{host}Content-Length: {}\r\n", body.len());
         for (k, v) in headers {
             req.push_str(&format!("{k}: {v}\r\n"));
         }
@@ -564,6 +634,104 @@ mod tests {
         }
         assert_eq!(ep.activity().refused, 3);
         assert_eq!(ep.activity().requests, 0);
+    }
+
+    #[test]
+    fn a_web_page_is_refused_even_with_the_token() {
+        let ep = endpoint();
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+        let status = |header: (&str, &str)| send(ep.port(), "POST", &[AUTH, header], &ping).0;
+        for host in ["localhost:27880", "LOCALHOST", "127.0.0.1", "192.168.1.38:27880", "[::1]:27880", "[fe80::1]"] {
+            assert_eq!(status(("Host", host)), 200, "{host}");
+        }
+        for host in ["evil.example", "evil.example:27880", "127.0.0.1.evil.example", "localhost.evil.example:1", "", "[", "[::1.evil]"] {
+            assert_eq!(status(("Host", host)), 403, "{host}");
+        }
+        for origin in ["http://localhost:6274", "http://127.0.0.1", "https://[::1]:8080"] {
+            assert_eq!(status(("Origin", origin)), 200, "{origin}");
+        }
+        for origin in
+            ["https://evil.example", "http://localhost.evil.example", "null", "", "http://192.168.1.50", "file://", "http://localhost:1@evil.example"]
+        {
+            assert_eq!(status(("Origin", origin)), 403, "{origin}");
+        }
+        assert_eq!(ep.activity().refused, 0, "that counts wrong tokens");
+    }
+
+    #[test]
+    fn it_promises_no_notifications() {
+        let ep = endpoint();
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}});
+        let (_, _, body) = send(ep.port(), "POST", &[AUTH], &init.to_string());
+        let resources = serde_json::from_str::<Value>(&body).unwrap()["result"]["capabilities"]["resources"].clone();
+        assert_eq!(resources, json!({"listChanged": false}), "{body}");
+        for method in ["resources/subscribe", "resources/unsubscribe"] {
+            let call = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": {"uri": "solidcraft://item/0"}});
+            let (status, _, body) = send(ep.port(), "POST", &[AUTH], &call.to_string());
+            let reply: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!((status, &reply["id"], &reply["error"]["code"]), (200, &json!(7), &json!(-32601)), "{body}");
+        }
+        assert_eq!(without_notifications("not json".into()), "not json");
+    }
+
+    #[test]
+    fn the_core_tools_are_listed_unless_all_are_asked_for() {
+        solidcraft_engine_app::install();
+        let names = |all_tools: bool| {
+            let make: MakeServer =
+                Arc::new(move || solidcraft_mcp::Server::new(Box::new(solidcraft_mcp::Headless::default())).with_options(server_options(all_tools)));
+            let ep = Endpoint::start("127.0.0.1:0".parse().unwrap(), "s3cret".into(), make, Arc::new(|| true)).unwrap();
+            let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+            let (_, _, body) = send(ep.port(), "POST", &[AUTH], &list);
+            // A tool that isn't listed answers by name.
+            let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_commands", "arguments": {}}});
+            let (_, _, answer) = send(ep.port(), "POST", &[AUTH], &call.to_string());
+            assert_ne!(serde_json::from_str::<Value>(&answer).unwrap()["result"]["isError"], json!(true), "{answer}");
+            let tools = serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].clone();
+            tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let (core, all) = (names(false), names(true));
+        assert!(core.len() < all.len() && core.iter().all(|n| all.contains(n)));
+        for tool in solidcraft_mcp::CORE_TOOLS {
+            assert!(core.iter().any(|n| n == tool), "{tool}");
+        }
+        assert!(!core.iter().any(|n| n == "list_commands"));
+    }
+
+    /// What this process logs, kept for the test below.
+    struct Kept(Mutex<String>);
+
+    impl log::Log for Kept {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).push_str(&format!("{}\n", record.args()));
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn the_token_is_never_logged_or_answered() {
+        static KEPT: Kept = Kept(Mutex::new(String::new()));
+        log::set_logger(&KEPT).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+        let token = "t0ken-nobody-else-uses";
+        let ep = Endpoint::start("127.0.0.1:0".parse().unwrap(), token.into(), headless(), Arc::new(|| true)).unwrap();
+        let (good, bad) = (format!("Bearer {token}"), format!("Bearer {token}x"));
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+        for (auth, body) in [(&good, list.as_str()), (&bad, list.as_str()), (&good, "{not json")] {
+            let (_, headers, answer) = send(ep.port(), "POST", &[("Authorization", auth)], body);
+            assert!(!answer.contains(token) && !format!("{headers:?}").contains(token));
+        }
+        // A client that hangs up in the middle of a request.
+        let mut s = TcpStream::connect(("127.0.0.1", ep.port())).unwrap();
+        s.write_all(format!("POST /mcp HTTP/1.1\r\nAuthorization: {good}\r\nContent-Length: 50\r\n\r\n{{").as_bytes()).unwrap();
+        drop(s);
+        drop(ep);
+        log::info!("the logger keeps what is logged");
+        let logged = KEPT.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert!(logged.contains("the logger keeps") && !logged.contains(token), "{logged}");
     }
 
     #[test]

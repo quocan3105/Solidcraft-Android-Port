@@ -1,8 +1,8 @@
-# Claude Code on Android: the MCP server
+# AI agents on Android: the MCP server
 
-SolidCraft on Android can be driven by an AI agent such as [Claude Code](https://claude.com/claude-code):
-the agent models, measures, exports and takes screenshots, and you watch every step happen in the
-app. The agent can run:
+SolidCraft on Android can be driven by an AI agent: any client that speaks
+[MCP](https://modelcontextprotocol.io) over HTTP. The agent models, measures, exports and takes
+screenshots, and you watch every step happen in the app. The agent can run:
 
 - in **[Termux](https://termux.dev) on the same phone or tablet**, or
 - on **a computer on the same Wi-Fi** (Mac, Windows, Linux).
@@ -12,6 +12,7 @@ over stdio (`solidcraft-cli mcp`, [mcp.md](mcp.md)); the port puts them on the n
 something outside the phone's app sandbox can reach them.
 
 - [Quick start](#quick-start)
+- [Setup for each agent](#setup-for-each-agent)
 - [The settings page](#the-settings-page)
 - [What the agent can do](#what-the-agent-can-do)
 - [Files](#files)
@@ -24,20 +25,16 @@ something outside the phone's app sandbox can reach them.
 
 1. In SolidCraft, open **Settings** (the gear at the top right) › **MCP server**.
 2. Tick **Turn on the MCP server**.
-3. Under **Connect from**, choose where Claude Code runs: **This device** (Termux) or **Another
+3. Under **Connect from**, choose where the agent runs: **This device** (Termux) or **Another
    computer**.
-4. Tap **Copy** under **Start Claude Code with it** and paste the command into the terminal:
-   Termux on this device, or a terminal on the computer.
-5. Ask for a part: *"Make a 40 × 30 × 10 mm block with 3 mm fillets on its vertical edges."*
+4. Choose your agent under **AI agent**, tap **Copy** under its setup, and run the command in a
+   terminal or paste the text into the file the page names.
+5. Ask for a part: *"Make a 40 × 30 × 10 mm block with 3 mm fillets on its vertical edges."*, or
+   copy one of the page's **Sample prompts**.
 
 ![Settings › MCP server on a Galaxy Z Fold: on, This device, Another computer, Copy](screenshots/android/mcp-settings-fold.gif)
 
-The command starts Claude Code with SolidCraft's server for that session only. It looks like this,
-with your device's address and token:
-
-```sh
-claude --mcp-config '{"mcpServers":{"solidcraft":{"type":"http","url":"http://127.0.0.1:27880/mcp","headers":{"Authorization":"Bearer 3f9c…"}}}}'
-```
+*(The pictures on this page are from earlier releases, which had a setup for Claude Code only.)*
 
 Claude Code in Termux: install Node.js and Claude Code with `pkg install nodejs` and
 `npm install -g @anthropic-ai/claude-code`, then sign in once with `claude`.
@@ -55,6 +52,30 @@ upstream's modelled threads, the same 121 operations take 42 s on a Galaxy Tab, 
 
 ![A cassette housing built over the MCP server on a Galaxy Z Fold](screenshots/android/mcp-cassette-fold.gif)
 
+## Setup for each agent
+
+The page fills in your device's address and token. Each agent names the fields in its own way, so
+a setup for one doesn't work in another (as each one's documentation has them in December 2026):
+
+| Agent | Command | File |
+|---|---|---|
+| Claude Code | `claude mcp add --transport http …`, or `claude --mcp-config '…'` for one session | `.mcp.json` in the project folder |
+| Codex | | `~/.codex/config.toml` |
+| Gemini CLI | `gemini mcp add --transport http …` | `~/.gemini/settings.json` |
+| Cursor | | `~/.cursor/mcp.json` |
+| VS Code | | `.vscode/mcp.json` in the project folder |
+| OpenCode | | `opencode.json` |
+| Windsurf | | `mcp_config.json` (Cascade opens it from its MCP settings) |
+| Zed | | `settings.json` |
+| Another agent | | the server address, and the `Authorization` header to send |
+
+- **On Windows** use the `add` command or the file. The one-session command quotes its JSON for a
+  POSIX shell; Command Prompt and PowerShell read it differently.
+- **If the file already has servers**, add only the `solidcraft` entry.
+- **Don't commit the file**: it has the access token in it.
+- Codex stops waiting for a call after a minute by default. The setup raises that to ten minutes, as
+  a large boolean takes longer than a minute before the server answers *still running*.
+
 ## The settings page
 
 | Setting | What it does |
@@ -63,19 +84,25 @@ upstream's modelled threads, the same 121 operations take 42 s on a Galaxy Tab, 
 | **Connect from: This device** | Listens only for apps on this device (`127.0.0.1`): Termux. Nothing on the network can reach it. |
 | **Connect from: Another computer** | Listens on the network too; the address is this device's Wi-Fi address. |
 | **Server address** | The URL a client connects to, with **Copy**. |
-| **Start Claude Code with it** | One command that starts Claude Code connected to SolidCraft, with **Copy**. |
-| Status line | *Listening: waiting for Claude Code to connect*, or *Connected: n session(s), last request … ago*. A red line counts requests refused for a wrong or missing token. |
+| **AI agent** | The agent the setup is for. It changes only what the page shows. |
+| The setup | Commands to run or text for the agent's file, each with **Copy** ([Setup for each agent](#setup-for-each-agent)). |
+| Status line | *Listening: waiting for an agent to connect*, or *Connected: n session(s), last request … ago*. A red line counts requests refused for a wrong or missing token. |
 
 ![For a computer on the same Wi-Fi (Galaxy Z Fold)](screenshots/android/fold-mcp-settings-another-computer.jpg)
+
+**Sample prompts**: building a new part, changing or checking the open design, and getting it ready
+for 3D printing. Each tells the agent to read SolidCraft's modelling guide first, to check with
+numbers, what to do about a call that is still running, and which folder to save in. Fill in what is
+in brackets. They are in English in every language.
 
 **Advanced**:
 
 | Setting | What it does |
 |---|---|
 | **Port** | 27880 unless you change it (1024 to 65535). **Use** moves the server at once. |
-| **Or add it to Claude Code for good** | `claude mcp add --transport http solidcraft <url> --header "Authorization: Bearer <token>"`: after this, plain `claude` has SolidCraft every time. |
-| **Access token** | Part of both commands. **Show** shows it, **New token** makes a new one: clients with the old one are refused, so copy the command again. |
+| **Access token** | Part of every setup. **Show** shows it, **New token** makes a new one: clients with the old one are refused, so copy the setup again. |
 | **Turn on when SolidCraft starts** | Off by default: the server starts only when you turn it on. |
+| **List every tool** | Off by default: the agent is told of the [core tools](mcp.md#core-tools), as `solidcraft-cli mcp` does. They reach every command and take less of the agent's memory. A tool that isn't listed still answers by name. Connect the agent again after changing it. |
 | **Agent's folder** | Where the agent may open, save and export files ([Files](#files)). |
 
 ![Advanced](screenshots/android/mcp-03-advanced.jpg)
@@ -149,7 +176,7 @@ pop-up window**; a foldable's inner screen is ideal.
 
 When SolidCraft is in the background, a call waits 15 seconds for it to come back, then answers:
 *"SolidCraft is in the background on the Android device… Ask the user to bring SolidCraft back on
-screen, then send the call again."* Claude Code passes that on, and nothing ran, so nothing is
+screen, then send the call again."* The agent passes that on, and nothing ran, so nothing is
 half-done. Listing tools works in the background.
 
 From a computer this rarely matters: leave SolidCraft open on the device.
@@ -161,6 +188,9 @@ From a computer this rarely matters: leave SolidCraft open on the device.
 - **A token on every request.** Each request must carry `Authorization: Bearer <token>`, a random
   64-character token made on the device; without it, nothing runs. Tokens are compared in constant
   time. **New token** makes a new one when a command was shared by mistake.
+- **Web pages are refused**, token or not: a request whose `Host` is a name other than `localhost`
+  (a page whose own name was pointed at your device), or whose `Origin` isn't a page on the same
+  machine, is answered 403. Use the address the page shows, not a name your router gives the device.
 - **This device** listens on `127.0.0.1` only, which other devices can't reach. **Another computer**
   listens on the network: use it on networks you trust (home, office), not on public Wi-Fi. The
   connection is plain HTTP, as for any local development server: someone who can watch traffic on
@@ -173,18 +203,19 @@ From a computer this rarely matters: leave SolidCraft open on the device.
 
 | What you see | Do this |
 |---|---|
-| Claude Code says the server needs authentication, or *401* | The token changed (**New token**), or the command was cut short. Copy the command again. |
-| *Port 27880 is in use by another app* | **Advanced › Port**: choose another, **Use**, copy the command again. |
+| The agent says the server needs authentication, or *401* | The token changed (**New token**), or the setup was cut short. Copy it again. |
+| *403* | The agent used a name for the device, or runs in a web page on another machine. Use the address the page shows. |
+| *Port 27880 is in use by another app* | **Advanced › Port**: choose another, **Use**, copy the setup again. |
 | *This device isn't on a network* | Join Wi-Fi, or choose **This device**. |
 | The computer can't connect | Both on the same Wi-Fi? Some networks (guest, public, office) keep devices apart: use a home network or a hotspot. Check that the address is the one the page shows now: it changes when the device joins another network. |
 | *SolidCraft is in the background…* | Bring SolidCraft on screen: split screen or a pop-up window next to Termux. |
 | The agent's file was refused | Save or export into the agent's folder ([Files](#files)). |
-| Claude Code doesn't list SolidCraft's tools | Run `/mcp` in Claude Code to see the server's state; check the status line on the page. |
+| The agent doesn't list SolidCraft's tools | Check the status line on the page, and the agent's own list of MCP servers (`/mcp` in several of them). An agent reads its file when it starts: restart it after a change. |
 
 ## How it works
 
 ```
-Claude Code ── HTTP POST /mcp ──▶ the port's endpoint ──▶ SolidCraft's MCP server ──▶ control channel ──▶ the app
+AI agent    ── HTTP POST /mcp ──▶ the port's endpoint ──▶ SolidCraft's MCP server ──▶ control channel ──▶ the app
  (Termux or     Bearer token       (apps/solidcraft-       (crates/mcp, upstream's,     (127.0.0.1, the
   a computer)                       android/src/            one per session)             desktop app's own)
                                     mcp_http.rs)
@@ -193,7 +224,9 @@ Claude Code ── HTTP POST /mcp ──▶ the port's endpoint ──▶ SolidC
 - **The endpoint** (`apps/solidcraft-android/src/mcp_http.rs`) speaks MCP's *Streamable HTTP*
   transport: each JSON-RPC message is a `POST /mcp`, answered with JSON (no event stream; `GET` is
   405). `initialize` opens a session and returns `Mcp-Session-Id`; `DELETE` closes it; an unknown
-  session is 404, which tells the client to start a new one. It holds up to 8 sessions. Requests
+  session is 404, which tells the client to start a new one. With no event stream it can send no
+  notifications, so it says it has none and answers `resources/subscribe` with *method not found*.
+  It holds up to 8 sessions. Requests
   are capped (16 KiB of headers, the MCP server's own message size for the body), and each is read
   within 30 seconds. Protocol revisions are the MCP server's: 2025-06-18, 2025-03-26 and 2024-11-05.
 - **Each session is upstream's MCP server** (`solidcraft_mcp::Server`) bridged to the running app
@@ -211,5 +244,5 @@ Claude Code ── HTTP POST /mcp ──▶ the port's endpoint ──▶ SolidC
   (`isOnScreen`), and puts egui's Copy on the system clipboard (`copyText`), in
   `SolidCraftActivity.java`.
 
-Any MCP client that speaks Streamable HTTP and can send a header works the same way: give it the
-server address and the `Authorization: Bearer <token>` header from the page.
+Any MCP client that speaks Streamable HTTP and can send a header works: choose **Another agent**, and
+give it the server address and the header from the page.

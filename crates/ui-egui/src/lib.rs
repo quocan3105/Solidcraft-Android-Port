@@ -73,6 +73,7 @@ pub mod design_properties;
 pub mod design_report;
 pub mod design_tab_prefs;
 pub mod design_view_ui;
+pub mod device_heat;
 mod dialog_descriptor;
 mod dialog_drag_undo;
 pub mod dialogs;
@@ -1407,6 +1408,8 @@ pub struct SolveApp {
     control_rx: Option<Receiver<ControlRequest>>,
     /// Settings › MCP server, when the host runs one (the Android port); `None` hides the page.
     pub mcp_server: Option<Box<prefs::mcp_server::McpServerPage>>,
+    /// How warm the device is, when the host knows (the Android port); `None` shows nothing.
+    pub device_heat: Option<device_heat::DeviceHeat>,
     /// The app's control channel turned on and off from the settings ([`control_switch`]).
     pub control_switch: control_switch::ControlSwitch,
     /// Control requests that change the design, held while a file loads or an agent's design
@@ -1802,6 +1805,7 @@ impl SolveApp {
             synthetic_buttons: 0,
             control_rx: None,
             mcp_server: None,
+            device_heat: None,
             control_switch: Default::default(),
             agent_chat: Default::default(),
             ai_connect: Default::default(),

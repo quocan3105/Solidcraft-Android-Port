@@ -7905,6 +7905,31 @@ mod tests {
         assert!(source(wgpu::Backend::Vulkan).contains("@invariant"), "other backends keep it");
     }
 
+    /// SolidCraft Android port: no vertex shader indexes the uniform array of point cloud filters by
+    /// a variable in GLSL ES. Adreno's driver (a 730's, in the robust context wgpu always makes)
+    /// links none that does, and says nothing of why: `vs_cloud_segment` had no pipeline on OpenGL
+    /// ES, so that a device on it had no 3D view.
+    #[test]
+    fn the_gl_vertex_shaders_index_a_copy_of_the_cloud_filters() {
+        use naga::back::glsl;
+        let source = format!("{}\n{}", super::gl_shader::viewport_shader(wgpu::Backend::Gl), crate::pbr::SOURCE);
+        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        let (module, info) = naga::back::pipeline_constants::process_overrides(&module, &info, None, &Default::default()).unwrap();
+        let options = glsl::Options { version: glsl::Version::Embedded { version: 310, is_webgl: false }, ..Default::default() };
+        let mut reads = 0;
+        for ep in module.entry_points.iter().filter(|e| e.stage == naga::ShaderStage::Vertex && e.name.starts_with("vs_cloud")) {
+            let pipeline = glsl::PipelineOptions { shader_stage: ep.stage, entry_point: ep.name.clone(), multiview: None };
+            let mut out = String::new();
+            let mut w = glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, naga::proc::BoundsCheckPolicies::default()).unwrap();
+            w.write().unwrap_or_else(|e| panic!("{}: {e:?}", ep.name));
+            reads += usize::from(out.contains("_vs.filters"));
+            let by_variable = out.split("_vs.filters[").skip(1).any(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+            assert!(!by_variable, "{} indexes the uniform by a variable", ep.name);
+        }
+        assert!(reads > 0, "the cloud's vertex shaders still read the filters");
+    }
+
     /// Every render shader sent to OpenGL compiles to desktop GLSL without `invariant gl_FragCoord`
     /// in its fragment shaders (rejected by GLSL < 4.20 and TeraScale OpenGL drivers, #11357),
     /// while vertex outputs keep `invariant gl_Position`.

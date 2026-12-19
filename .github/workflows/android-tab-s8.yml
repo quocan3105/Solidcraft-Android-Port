@@ -191,7 +191,15 @@ jobs:
             motion_scale_scales_while_moving_and_restores_when_settled \
             sheet_settings_draft_flushes_on_close_panel \
             base_view_finish_remembers_defaults_and_flushes_parent \
-            android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks
+            android_iso_standard_views_enable_first_angle_hidden_lines_and_centre_marks \
+            mcp_server \
+            device_heat
+
+      - name: Run Tab S8 OpenGL ES shader tests
+        run: |
+          cargo test --profile ci -p solidcraft-viewport-gpu --lib -- \
+            the_gl_vertex_shaders_index_a_copy_of_the_cloud_filters \
+            the_gl_viewport_shader_has_no_invariant_fragment_input
 
   verify-lint-wasm:
     name: Verify Clippy (arm64-v8a) & WASM Check

@@ -82,6 +82,8 @@ pub struct Documents {
     caption_px: i32,
     /// Latest Android `PowerManager` thermal status posted from Java.
     thermal_status: Option<i32>,
+    /// Latest battery temperature posted from Java, in tenths of a degree Celsius.
+    battery_tenths: Option<i32>,
     /// True once when Java's `onStop` reports the activity went to the background.
     backgrounded: bool,
 }
@@ -149,6 +151,7 @@ impl Documents {
             has_results: Arc::new(AtomicBool::new(true)),
             caption_px: 0,
             thermal_status: None,
+            battery_tenths: None,
             backgrounded: false,
         };
         docs.caption_px = docs.read_caption_top_jni();
@@ -300,6 +303,11 @@ impl Documents {
             "thermal" => {
                 if let Ok(status) = field(1).parse::<i32>() {
                     self.thermal_status = Some(status);
+                }
+            }
+            "battery" => {
+                if let Ok(tenths) = field(1).parse::<i32>() {
+                    self.battery_tenths = Some(tenths);
                 }
             }
             "background" => {
@@ -477,6 +485,11 @@ impl Documents {
     /// Latest Android `PowerManager` thermal status received since the last check.
     pub fn take_thermal_status(&mut self) -> Option<i32> {
         self.thermal_status.take()
+    }
+
+    /// Latest battery temperature (tenths of a degree Celsius) received since the last check.
+    pub fn take_battery_tenths(&mut self) -> Option<i32> {
+        self.battery_tenths.take()
     }
 
     /// Whether the activity went to the background (`onStop`) since the last check.

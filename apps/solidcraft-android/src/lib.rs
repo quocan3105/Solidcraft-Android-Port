@@ -82,9 +82,9 @@ mod android {
         pointers: crate::pointers::AndroidPointers,
         /// The scale egui last drew at, for the pointer events between frames.
         pixels_per_point: f32,
-        /// The app's folder, the graphics this launch started on, and whether that was a fallback:
-        /// told once a frame is on screen (`startup::drew`).
-        started: Option<(std::path::PathBuf, Backend, bool)>,
+        /// The app's folder and the graphics this launch started on: told once a frame is on screen
+        /// (`startup::drew`).
+        started: Option<(std::path::PathBuf, Backend)>,
         /// The 3D view's shaders compiling beside the window, until they are in use.
         gpu: Option<GpuJob>,
         /// Galaxy Tab S8 thermal and adaptive refresh-rate governor.
@@ -167,8 +167,8 @@ mod android {
                 ctx.request_repaint();
                 if self.frames == 2 {
                     solidcraft_engine::crash::phase(solidcraft_engine::crash::RUNNING);
-                    if let Some((dir, backend, fallback)) = self.started.take() {
-                        crate::startup::drew(&dir, backend, fallback);
+                    if let Some((dir, backend)) = self.started.take() {
+                        crate::startup::drew(&dir, backend);
                     }
                 }
             }
@@ -176,13 +176,17 @@ mod android {
             self.app.session.crash_journal = solidcraft_engine::crash::enabled();
             // Before the app's logic, which takes a picker's answer this frame.
             if let Some(d) = &self.documents {
-                let (thermal_status, backgrounded) = {
+                let (thermal_status, battery, backgrounded) = {
                     let mut docs = d.borrow_mut();
                     docs.tick(&mut self.app, ctx);
-                    (docs.take_thermal_status(), docs.take_backgrounded())
+                    (docs.take_thermal_status(), docs.take_battery_tenths(), docs.take_backgrounded())
                 };
                 if let Some(status) = thermal_status {
                     self.thermal.set_status(status);
+                    self.thermal.describe(self.app.device_heat.get_or_insert_default());
+                }
+                if let (Some(tenths), Some(heat)) = (battery, self.app.device_heat.as_mut()) {
+                    heat.battery_tenths = Some(tenths);
                 }
                 if backgrounded {
                     self.app.viewport.motion_scale = None;
@@ -191,7 +195,9 @@ mod android {
                 // Back: close what is open, as Escape (Messages last, as it has no Escape); with
                 // nothing open, leave as Home does.
                 if d.borrow_mut().take_back() {
-                    if escape_closes(&self.app, ctx) {
+                    if self.app.device_heat.as_mut().is_some_and(|h| h.close()) {
+                        ctx.request_repaint();
+                    } else if escape_closes(&self.app, ctx) {
                         self.escape = true;
                         ctx.request_repaint();
                     } else if self.app.messages.open {
@@ -334,7 +340,7 @@ mod android {
         // The MCP agent's files: where a file manager or USB can reach them, when there is such a place.
         let agent_folder = app.external_data_path().or_else(|| data.clone()).map(|d| d.join("Agent")).unwrap_or_default();
         let activity = app.activity_as_ptr();
-        // A launch before this one that never drew a frame: this one starts on OpenGL ES.
+        // Launches before this one that never drew a frame: this one starts on OpenGL ES.
         let (backend, fallback) = data.as_deref().map_or((Backend::Default, false), crate::startup::begin);
         // A launch that died in the driver compiling the GPU evaluation: bodies on the CPU.
         if let Some(dir) = data.as_deref() {
@@ -380,7 +386,7 @@ mod android {
         {
             setup.instance_descriptor.backends = eframe::wgpu::Backends::GL;
         }
-        let started = data.clone().map(|d| (d, backend, fallback));
+        let started = data.clone().map(|d| (d, backend));
         let result = eframe::run_native(
             "SolidCraft",
             options,
@@ -465,7 +471,7 @@ mod android {
                 // Crashes since the last start, as on the desktop: Help › Crash Reports has them.
                 solidcraft_ui_egui::crash_ui::announce(&mut app, &crashed);
                 if fallback {
-                    app.set_status("The last launch could not start its graphics, so this one uses OpenGL ES.", false);
+                    app.set_status("The last launches could not start their graphics, so this one uses OpenGL ES.", false);
                 }
                 let pencil_mode_seen = Some(app.preferences.pencil_mode);
                 Ok(Box::new(Shell {
@@ -488,9 +494,12 @@ mod android {
         );
         if let Err(e) = result {
             log::error!("SolidCraft could not start: {e}");
-            // The journal keeps it, so the next launch's crash report says why; the marker stays,
-            // so the next launch tries the other graphics.
+            // The journal keeps it, so the next launch's crash report says why; the marker says the
+            // graphics refused, so the next launch tries the other ones.
             solidcraft_engine::crash::phase(&format!("could not start: {e}"));
+            if let Some(dir) = data.as_deref() {
+                crate::startup::failed(dir, backend);
+            }
             if let Some(path) = &error_file
                 && let Err(w) = std::fs::write(path, crate::startup::error_text(PORT_VERSION, backend, &e.to_string()))
             {

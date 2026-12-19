@@ -13813,6 +13813,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scale_bar::show(app, ui, &proj, crate::shell::content_rect(app, overlay_rect), &taken)
         };
         toasts.extend(scale_bar);
+        // SolidCraft (Android port): how warm the device is, above what the corner shows.
+        let corner: Vec<Rect> = toasts.iter().copied().chain(readout).collect();
+        toasts.extend(crate::device_heat::show(app, ui, overlay_rect, &corner));
     }
     if !card
         && app.preferences.space_mouse_in_view
