@@ -141,6 +141,9 @@ mod tests {
         let find = |form: &Form, cell: &str| form.fields.iter().position(|field| field.cell == cell).unwrap();
         let (by, title) = (find(&form, "created_by"), find(&form, "title"));
         assert_eq!((form.fields[by].label.as_str(), form.fields[title].label.as_str()), ("Người vẽ", "Tên gọi"));
+        let typed = |h: &Harness| h.app.session.drawing(INSPECT).unwrap().sheets[0].title_block_overrides.clone();
+        // The template types its own note and document type: the form leaves them as they are.
+        let mut expected = typed(&h);
         let undo = h.app.session.undo.len();
         assert!(apply(&mut h.app, &form));
         assert_eq!(h.app.session.undo.len(), undo, "nothing changed: no undo step");
@@ -148,8 +151,9 @@ mod tests {
         form.fields[title].text = "Giá đỡ".into();
         assert!(apply(&mut h.app, &form));
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
-        let typed = |h: &Harness| h.app.session.drawing(INSPECT).unwrap().sheets[0].title_block_overrides.clone();
-        assert_eq!(json!(typed(&h)), json!({"created_by": "Trần Văn A", "title": "Giá đỡ"}));
+        expected.insert("created_by".into(), "Trần Văn A".into());
+        expected.insert("title".into(), "Giá đỡ".into());
+        assert_eq!(typed(&h), expected);
 
         open(&mut h.app);
         h.frames(2);
@@ -160,6 +164,7 @@ mod tests {
         form.fields[by].text.clear();
         assert_eq!(overrides(&form.fields), json!({"created_by": null}).as_object().cloned().unwrap());
         assert!(apply(&mut h.app, &form));
-        assert_eq!(typed(&h).into_keys().collect::<Vec<_>>(), ["title"]);
+        expected.remove("created_by");
+        assert_eq!(typed(&h), expected);
     }
 }

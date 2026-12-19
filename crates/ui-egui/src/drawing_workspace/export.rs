@@ -663,14 +663,14 @@ pub(super) mod tests {
                 }));
                 let calls = Arc::new(AtomicUsize::new(0));
                 let seen = calls.clone();
-                // Lines by kind go to each SVG as to one file; a PNG passes them over.
-                let lines = if extension == "svg" { json!("kinds") } else { Value::Null };
+                // Lines by kind go to each file as to one; a PNG is asked for in colour with them.
+                let colour = if extension == "png" { json!("rgb") } else { Value::Null };
                 h.app.session.set_command_check(Some(Arc::new(move |id, params, _| {
                     if id == "drawing.export" {
                         if params["stamp"] != json!(stamp) {
                             return Err("the selected-sheet batch lost its provenance choice".into());
                         }
-                        if params["lines"] != lines {
+                        if params["lines"] != json!("kinds") || params["colour"] != colour {
                             return Err("the selected-sheet batch lost its line choice".into());
                         }
                         seen.fetch_add(1, Ordering::SeqCst);
