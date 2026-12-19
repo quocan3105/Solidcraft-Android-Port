@@ -267,10 +267,10 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, room, lost) = s.edit_drawing(cmd, |d| {
         let at = sheet_at(cmd, d, p, "sheet")?;
         let sheet = Arc::make_mut(d.sheets.get_mut(at).ok_or_else(|| bad(cmd, "no such sheet"))?);
-        let was = (sheet.sheet, sheet.title_block.clone(), sheet.border.clone());
+        let was = (sheet.sheet, sheet.title_block.clone(), sheet.border);
         let was_scale = sheet.scale;
         let lost = apply(cmd, sheet, p)?;
-        let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone(), sheet.border.clone()) != was, lost);
+        let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone(), sheet.border) != was, lost);
         if let (Some(scale), None) = (was_scale, sheet.scale) {
             d.keep_scale(changed.0, scale);
         }

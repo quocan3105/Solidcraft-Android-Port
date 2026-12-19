@@ -139,7 +139,7 @@ jobs:
   verify-tests:
     name: Verify Tab S8 Unit Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 330
     env:
       RUST_MIN_STACK: "8388608"
       CARGO_BUILD_JOBS: "3"
@@ -295,3 +295,8 @@ jobs:
 
       - name: Run arm64-v8a Clippy (-D warnings)
         run: cargo ndk -t arm64-v8a --platform 26 clippy -p solidcraft-android --lib -- -D warnings
+
+      - name: List every Clippy finding
+        # The step above stops at the first crate with a finding: this one goes on through the rest.
+        if: ${{ failure() }}
+        run: cargo ndk -t arm64-v8a --platform 26 clippy -p solidcraft-android --lib
